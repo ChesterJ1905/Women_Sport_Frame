@@ -1,4 +1,4 @@
-const BASE = 'https://watchwomenssports.com/api';
+const BASE = 'https://www.watchwomensportsirl.com/api';
 const TTL = 6 * 60 * 60 * 1000;
 let cached, expires = 0, pending;
 function day(offset) {
@@ -6,9 +6,34 @@ function day(offset) {
   return new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 }
 async function request(path) {
-  const r = await fetch(BASE + path, {headers:process.env.WWS_API_KEY ? {'X-API-Key':process.env.WWS_API_KEY} : {}, signal:AbortSignal.timeout(15000)});
-  if (!r.ok) throw new Error(`Sports API returned ${r.status}`);
-  return r.json();
+    const url = BASE + path;
+
+    const headers = {
+        Accept: 'application/json'
+    };
+
+    if (process.env.WWS_API_KEY) {
+        headers['X-API-Key'] = process.env.WWS_API_KEY;
+    }
+
+    const r = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(15000)
+    });
+
+    const text = await r.text();
+
+    if (!r.ok) {
+        throw new Error(`Sports API returned HTTP ${r.status}`);
+    }
+
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new Error(
+            `Provider returned non-JSON data from ${r.url}`
+        );
+    }
 }
 function array(body, key) {
   const a = [body, body?.[key], body?.data, body?.data?.[key], body?.results].find(Array.isArray);
