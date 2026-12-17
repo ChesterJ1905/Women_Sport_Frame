@@ -20,14 +20,19 @@ let expires = 0;
 let pending;
 
 function day(offset) {
-    return new Intl.DateTimeFormat('en-CA', {
+    const parts = new Intl.DateTimeFormat('en-US', {
         timeZone: 'America/New_York',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit'
-    }).format(
+    }).formatToParts(
         new Date(Date.now() + offset * 86400000)
-    ).replace(/-/g, '');
+    );
+
+    const get = type =>
+        parts.find(p => p.type === type).value;
+
+    return get('year') + get('month') + get('day');
 }
 
 function team(c) {
@@ -40,30 +45,46 @@ function team(c) {
 }
 
 async function league([path, sport, league]) {
-    const url =
-        `${BASE}/${path}/scoreboard?dates=${day(0)}-${day(6)}&limit=1000` +
-        (path === 'basketball/womens-college-basketball'
-            ? '&groups=50'
-            : '');
+    // Fetch by month instead of using rejected date ranges.
+    const months = [...new Set([
+        day(0).slice(0, 6),
+        day(6).slice(0, 6)
+    ])];
 
-    const r = await fetch(url, {
-        headers: {
-            Accept: 'application/json'
-        },
-        signal: AbortSignal.timeout(12000)
-    });
+    const events = [];
 
-    if (!r.ok) {
-        throw Error(`HTTP ${r.status}`);
+    for (const month of months) {
+        const url =
+            `${BASE}/${path}/scoreboard?dates=${month}&limit=1000` +
+            (path === 'basketball/womens-college-basketball'
+                ? '&groups=50'
+                : '');
+
+        const r = await fetch(url, {
+            headers: {
+                'Accept': 'application/json',
+                'User-Agent': 'Mozilla/5.0'
+            },
+            signal: AbortSignal.timeout(15000)
+        });
+
+        if (!r.ok) {
+            throw Error(`HTTP ${r.status}`);
+        }
+
+        const data = await r.json();
+
+        if (!Array.isArray(data.events)) {
+            throw Error('Unexpected ESPN response');
+        }
+
+        events.push(...data.events);
     }
 
-    const data = await r.json();
+    const start = day(0);
+    const end = day(6);
 
-    if (!Array.isArray(data.events)) {
-        throw Error('Unexpected ESPN response');
-    }
-
-    return data.events.map(e => {
+    return events.map(e => {
         const c = e.competitions?.[0] || {};
         const state = (c.status || e.status)?.type || {};
 
@@ -102,11 +123,26 @@ async function league([path, sport, league]) {
             }
         };
 
-    }).filter(e =>
-        Number.isFinite(Date.parse(e.event_date))
-    );
-}
+    }).filter(e => {
+        if (!Number.isFinite(Date.parse(e.event_date))) {
+            return false;
+        }
 
+        const parts = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'America/New_York',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).formatToParts(new Date(e.event_date));
+
+        const get = type =>
+            parts.find(p => p.type === type).value;
+
+        const d = get('year') + get('month') + get('day');
+
+        return d >= start && d <= end;
+    });
+}
 async function load() {
     const results = await Promise.allSettled(
         leagues.map(league)
