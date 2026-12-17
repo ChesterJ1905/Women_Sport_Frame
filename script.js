@@ -2,6 +2,18 @@
 const $ = id => document.getElementById(id);
 
 const KEY = 'wws-frame-v1';
+const REFRESH = 30 * 60 * 1000;
+
+const DEFAULT_FAVORITES = [
+    'Washington Mystics',
+    'Washington Spirit',
+    'DC Power',
+    'DC Power FC',
+    'Washington Pro Volleyball',
+    'Washington Freedom',
+    'United States',
+    'Team USA'
+];
 
 function read(key, fallback) {
     try {
@@ -13,20 +25,281 @@ function read(key, fallback) {
 
 let prefs = {
     disabled: [],
-    favorites: [],
-    speed: 25,
+    favorites: [...DEFAULT_FAVORITES],
     theme: 'lavender',
+    usaOnly: true,
     ...read(KEY, {})
 };
+
+// Apply new favorites once, without overriding future changes.
+if (!prefs.favoritesInitializedV2) {
+    prefs.favorites = [...new Set([
+        ...prefs.favorites,
+        ...DEFAULT_FAVORITES
+    ])];
+
+    prefs.favoritesInitializedV2 = true;
+
+    localStorage.setItem(KEY, JSON.stringify(prefs));
+}
 
 let data = read(KEY + '-cache', {
     events: [],
     sports: []
 });
 
-let page = 0;
-let lastTurn = Date.now();
 let busy = false;
+let activeGame = null;
+let scoreTimer = null;
+let scoreBusy = false;
+let scoreSession = 0;
+
+// ADDITIONAL STYLING
+
+const extraStyle = document.createElement('style');
+
+extraStyle.textContent = `
+    html {
+        height: auto !important;
+        overflow-y: auto !important;
+    }
+
+    body {
+        height: auto !important;
+        min-height: 100vh !important;
+        overflow-y: auto !important;
+        background: #f8f6f0;
+    }
+
+    main {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+
+    #games {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding-bottom: 24px;
+    }
+
+    #page, #next {
+        display: none !important;
+    }
+
+    .game {
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: transform .15s, box-shadow .15s;
+    }
+
+    .game:active {
+        transform: scale(.985);
+    }
+
+    .game.live-game {
+        border-left: 4px solid #cb5454;
+    }
+
+    .live-label {
+        display: inline-block;
+        color: #b83e3e;
+        background: #fce5e5;
+        font-weight: 700;
+        font-size: 11px;
+        border-radius: 20px;
+        padding: 4px 9px;
+        margin-top: 5px;
+    }
+
+    .game-broadcast {
+        font-size: 12px;
+        opacity: .65;
+        margin-top: 4px;
+    }
+
+    .extra-setting {
+        padding: 14px 0;
+        border-bottom: 1px solid #dedbd4;
+    }
+
+    .extra-setting label {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+    }
+
+    .extra-setting small {
+        display: block;
+        margin-top: 6px;
+        opacity: .65;
+    }
+
+    .team-choice {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px;
+        margin: 5px 0;
+        background: #fffdf8;
+        color: #30302d;
+        border: 1px solid #e3e0d9;
+        border-radius: 9px;
+        cursor: pointer;
+    }
+
+    .team-choice.selected {
+        background: var(--accent);
+        border-color: var(--ink-accent);
+    }
+
+    #teamPicker {
+        max-height: 240px;
+        overflow-y: auto;
+        margin-top: 10px;
+    }
+
+    #scoreDialog {
+        position: fixed;
+        width: min(700px, 90vw);
+        max-height: 85vh;
+        overflow-y: auto;
+        padding: 30px;
+        border: 1px solid #dfdbd3;
+        border-radius: 24px;
+        background: #f8f6f0;
+        color: #292824;
+        box-shadow: 0 20px 80px #0003;
+        box-sizing: border-box;
+    }
+
+    #scoreDialog::backdrop {
+        background: rgba(35, 32, 29, .48);
+        backdrop-filter: blur(5px);
+    }
+
+    .score-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 15px;
+    }
+
+    .score-league {
+        color: var(--ink-accent);
+        font-size: 14px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 2px;
+    }
+
+    .score-close {
+        background: var(--accent);
+        border: none;
+        border-radius: 50%;
+        width: 38px;
+        height: 38px;
+        font-size: 22px;
+        cursor: pointer;
+        color: #292824;
+    }
+
+    .score-board {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 22px;
+        margin: 30px 0;
+    }
+
+    .score-team {
+        text-align: center;
+        min-width: 0;
+    }
+
+    .score-team img {
+        width: 100px;
+        height: 100px;
+        object-fit: contain;
+        display: block;
+        margin: 0 auto 16px;
+    }
+
+    .score-team-name {
+        font-size: 20px;
+        font-weight: 700;
+        overflow-wrap: anywhere;
+    }
+
+    .score-number {
+        font-size: 65px;
+        line-height: 1.2;
+        font-weight: 800;
+        color: var(--ink-accent);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .score-vs {
+        font-size: 16px;
+        color: #89867f;
+        font-weight: 700;
+    }
+
+    .score-status {
+        text-align: center;
+        background: var(--accent);
+        border-radius: 12px;
+        padding: 14px;
+        font-size: 18px;
+        font-weight: 700;
+    }
+
+    .score-info {
+        text-align: center;
+        color: #716d66;
+        font-size: 14px;
+        line-height: 1.6;
+        margin-top: 16px;
+    }
+
+    @media (max-width: 500px) {
+        #scoreDialog {
+            padding: 18px;
+        }
+
+        .score-team img {
+            width: 65px;
+            height: 65px;
+        }
+
+        .score-number {
+            font-size: 44px;
+        }
+
+        .score-team-name {
+            font-size: 15px;
+        }
+
+        .score-board {
+            gap: 10px;
+        }
+    }
+`;
+
+document.head.append(extraStyle);
+
+// HELPERS
+
+function el(tag, cls, txt) {
+    const n = document.createElement(tag);
+
+    if (cls) n.className = cls;
+    if (txt !== undefined) n.textContent = txt;
+
+    return n;
+}
 
 const name = x =>
     typeof x === 'string'
@@ -41,44 +314,76 @@ const normalize = s =>
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .trim();
 
-const teams = e => [
-    name(e.home_team),
-    name(e.away_team),
-    ...(Array.isArray(e.teams) ? e.teams.map(name) : []),
-    ...String(e.title || '').split(/\s+(?:vs\.?|v\.?|at|@)\s+/i)
-].filter(Boolean);
-
-const favorite = e =>
-    prefs.favorites.some(f =>
-        teams(e).some(t =>
-            (' ' + normalize(t) + ' ')
-                .includes(' ' + normalize(f) + ' ')
-        )
-    );
-
 const date = e => new Date(e.event_date);
 
-const day = d =>
-    new Intl.DateTimeFormat('en-CA', {
+function day(d) {
+    const parts = new Intl.DateTimeFormat('en-US', {
         year: 'numeric',
         month: '2-digit',
         day: '2-digit'
-    }).format(d);
+    }).formatToParts(d);
+
+    const get = type =>
+        parts.find(p => p.type === type).value;
+
+    return get('year') +
+           get('month') +
+           get('day');
+}
+
+function teams(e) {
+    return [
+        name(e.home_team),
+        name(e.away_team)
+    ].filter(Boolean);
+}
+
+function isUSA(e) {
+    return [e.home_team, e.away_team].some(t => {
+        const n = normalize(name(t));
+        const a = normalize(t?.abbreviation);
+
+        return a === 'usa' ||
+               a === 'us' ||
+               [
+                   'united states',
+                   'united states of america',
+                   'usa',
+                   'team usa',
+                   'uswnt'
+               ].includes(n);
+    });
+}
+
+function isInternational(e) {
+    return e.international ||
+           e.path?.startsWith('soccer/fifa.') ||
+           String(e.id).startsWith('soccer/fifa.');
+}
+
+function favorite(e) {
+    return prefs.favorites.some(f => {
+        const target = normalize(f);
+
+        if (!target) return false;
+
+        if (
+            ['team usa', 'usa', 'united states'].includes(target) &&
+            isUSA(e)
+        ) {
+            return true;
+        }
+
+        return teams(e).some(t =>
+            (' ' + normalize(t) + ' ')
+                .includes(' ' + target + ' ')
+        );
+    });
+}
 
 function save() {
     localStorage.setItem(KEY, JSON.stringify(prefs));
-    page = 0;
-    lastTurn = Date.now();
     render();
-}
-
-function el(tag, cls, txt) {
-    const n = document.createElement(tag);
-
-    if (cls) n.className = cls;
-    if (txt !== undefined) n.textContent = txt;
-
-    return n;
 }
 
 // PASTEL THEMES
@@ -102,6 +407,8 @@ function applyTheme() {
 }
 
 function themeSettings() {
+    if (!$('palette')) return;
+
     $('palette').replaceChildren();
 
     for (const [key, [label, color]] of Object.entries(palette)) {
@@ -130,19 +437,16 @@ function themeSettings() {
 
 function logoValue(t) {
     return t?.logo_url ||
-        t?.logoUrl ||
-        t?.logo ||
-        t?.image_url ||
-        t?.image ||
-        t?.logos?.[0]?.href;
+           t?.logoUrl ||
+           t?.logo ||
+           t?.image ||
+           t?.logos?.[0]?.href;
 }
 
-function addLogo(parent, t, explicit) {
-    let raw = explicit || logoValue(t);
+function addLogo(parent, team) {
+    const raw = logoValue(team);
 
-    if (raw && typeof raw === 'object') {
-        raw = raw.url || raw.href;
-    }
+    if (!raw) return;
 
     let url;
 
@@ -158,7 +462,7 @@ function addLogo(parent, t, explicit) {
 
     img.src = url.href;
     img.alt = '';
-    img.title = name(t) || 'Team logo';
+    img.title = name(team);
     img.onerror = () => img.remove();
 
     parent.append(img);
@@ -167,126 +471,74 @@ function addLogo(parent, t, explicit) {
 function logos(e) {
     const group = el('div', 'logos');
 
-    const away = e.away_team || e.awayTeam;
-    const home = e.home_team || e.homeTeam;
-
-    if (away || home) {
-        addLogo(
-            group,
-            away,
-            e.away_team_logo_url ||
-            e.away_team_logo ||
-            e.awayTeamLogo
-        );
-
-        addLogo(
-            group,
-            home,
-            e.home_team_logo_url ||
-            e.home_team_logo ||
-            e.homeTeamLogo
-        );
-
-    } else if (Array.isArray(e.teams)) {
-        for (const t of e.teams.slice(0, 2)) {
-            addLogo(group, t.team || t, logoValue(t));
-        }
-    }
-
-    if (!group.children.length) {
-        addLogo(
-            group,
-            e.league,
-            e.logo_url ||
-            e.league_logo_url ||
-            e.league_logo
-        );
-    }
+    addLogo(group, e.away_team);
+    addLogo(group, e.home_team);
 
     return group;
 }
 
-// FILTER AND SORT GAMES
+// FILTER AND SORT
 
 function filtered() {
     const today = day(new Date());
 
-    return data.events.filter(e =>
-        Number.isFinite(+date(e)) &&
-        day(date(e)) >= today &&
-        !prefs.disabled.includes(normalize(sport(e))) &&
-        !/cancelled|canceled|completed|final|postponed/i
-            .test(String(e.status || ''))
+    return data.events.filter(e => {
+        if (!Number.isFinite(+date(e))) {
+            return false;
+        }
 
-    ).sort((a, b) =>
+        if (day(date(e)) < today) {
+            return false;
+        }
+
+        if (prefs.disabled.includes(normalize(sport(e)))) {
+            return false;
+        }
+
+        if (/cancelled|canceled|completed|final|postponed/i
+                .test(String(e.status || ''))) {
+            return false;
+        }
+
+        if (
+            prefs.usaOnly &&
+            isInternational(e) &&
+            !isUSA(e)
+        ) {
+            return false;
+        }
+
+        return true;
+
+    }).sort((a, b) =>
         day(date(a)).localeCompare(day(date(b))) ||
         Number(favorite(b)) - Number(favorite(a)) ||
         date(a) - date(b)
     );
 }
 
-// PAGINATION
-
-function pages() {
-    const list = filtered();
-    const out = [];
-
-    let current = [];
-    let used = 0;
-    let prev = '';
-
-    const capacity = Math.max(
-        3,
-        Math.min(7, Math.floor((innerHeight - 220) / 78))
-    );
-
-    for (const e of list) {
-        const d = day(date(e));
-        const cost = d === prev ? 1 : 1.35;
-
-        if (current.length && used + cost > capacity) {
-            out.push(current);
-            current = [];
-            used = 0;
-            prev = '';
-        }
-
-        used += d === prev ? 1 : 1.35;
-
-        current.push(e);
-        prev = d;
-    }
-
-    if (current.length) {
-        out.push(current);
-    }
-
-    return out;
-}
-
-// RENDER SCHEDULE
+// SINGLE-PAGE SCHEDULE
 
 function render() {
-    const p = pages();
+    const games = $('games');
 
-    page = p.length ? page % p.length : 0;
+    if (!games) return;
 
-    $('page').textContent =
-        p.length ? `${page + 1} / ${p.length}` : '';
+    const previousScroll = window.scrollY;
 
-    $('games').replaceChildren();
+    games.replaceChildren();
 
-    let prev = '';
+    const list = filtered();
 
-    for (const e of p[page] || []) {
+    let previousDay = '';
+
+    for (const e of list) {
         const d = date(e);
         const key = day(d);
 
-        if (key !== prev) {
-            $('games').append(
-                el(
-                    'div',
-                    'day',
+        if (key !== previousDay) {
+            games.append(
+                el('div', 'day',
                     d.toLocaleDateString(undefined, {
                         weekday: 'long',
                         month: 'long',
@@ -295,24 +547,51 @@ function render() {
                 )
             );
 
-            prev = key;
+            previousDay = key;
         }
+
+        const live = e.state === 'in' || e.status === 'live';
 
         const row = el(
             'article',
-            'game' + (favorite(e) ? ' favorite' : '')
+            'game' +
+            (favorite(e) ? ' favorite' : '') +
+            (live ? ' live-game' : '')
         );
 
-        row.append(
-            el(
-                'div',
-                'time',
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+
+        row.setAttribute(
+            'aria-label',
+            'View game details: ' + e.title
+        );
+
+        row.onclick = () => openScore(e);
+
+        row.onkeydown = event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openScore(e);
+            }
+        };
+
+        const timeBox = el('div', 'time');
+
+        timeBox.append(
+            el('div', '',
                 d.toLocaleTimeString(undefined, {
                     hour: 'numeric',
                     minute: '2-digit'
                 })
             )
         );
+
+        if (live) {
+            timeBox.append(el('div', 'live-label', '● LIVE'));
+        }
+
+        row.append(timeBox);
 
         const middle = el('div');
 
@@ -321,7 +600,7 @@ function render() {
                 'div',
                 'match',
                 (favorite(e) ? '★ ' : '') +
-                (e.title || teams(e).join(' vs. ') || 'Event')
+                (e.title || teams(e).join(' vs. '))
             )
         );
 
@@ -331,12 +610,16 @@ function render() {
         ].filter(Boolean).join(' · ');
 
         middle.append(
-            el(
-                'div',
-                'meta',
+            el('div', 'meta',
                 [sport(e), venue].filter(Boolean).join(' · ')
             )
         );
+
+        if (e.broadcast) {
+            middle.append(
+                el('div', 'game-broadcast', 'Watch: ' + e.broadcast)
+            );
+        }
 
         const matchup = el('div', 'matchup');
 
@@ -347,14 +630,12 @@ function render() {
             el('div', 'league', name(e.league) || sport(e))
         );
 
-        $('games').append(row);
+        games.append(row);
     }
 
-    if (!p.length) {
-        $('games').append(
-            el(
-                'p',
-                '',
+    if (!list.length) {
+        games.append(
+            el('p', '',
                 data.updatedAt
                     ? 'No upcoming games match your settings.'
                     : 'Loading schedule…'
@@ -362,26 +643,161 @@ function render() {
         );
     }
 
-    $('updated').textContent = data.updatedAt
-        ? 'Updated ' + new Date(data.updatedAt)
-            .toLocaleTimeString(undefined, {
-                hour: 'numeric',
-                minute: '2-digit'
-            })
-        : '';
+    if ($('updated')) {
+        $('updated').textContent = data.updatedAt
+            ? 'Updated ' +
+              new Date(data.updatedAt).toLocaleTimeString(
+                  undefined,
+                  {
+                      hour: 'numeric',
+                      minute: '2-digit'
+                  }
+              )
+            : '';
+    }
+
+    window.scrollTo(0, previousScroll);
 }
 
-// SETTINGS MENU
+// SETTINGS
+
+function createExtraSettings() {
+    if ($('usaOnlyToggle')) return;
+
+    const panel = $('panel');
+
+    const section = el('div', 'extra-setting');
+
+    const label = el('label');
+    const checkbox = document.createElement('input');
+
+    checkbox.id = 'usaOnlyToggle';
+    checkbox.type = 'checkbox';
+    checkbox.checked = prefs.usaOnly;
+
+    checkbox.onchange = () => {
+        prefs.usaOnly = checkbox.checked;
+        save();
+    };
+
+    label.append(
+        checkbox,
+        document.createTextNode('Only show Team USA internationally')
+    );
+
+    section.append(
+        label,
+        el('small', '',
+            'Turn this off to display other international teams.'
+        )
+    );
+
+    $('sports').after(section);
+
+    const picker = el('div');
+    picker.id = 'teamPicker';
+
+    $('favoriteForm').after(picker);
+
+    if ($('speed')) {
+        const speed = $('speed');
+        const wrapper = speed.closest('label');
+
+        if (wrapper) {
+            wrapper.style.display = 'none';
+        }
+
+        speed.style.display = 'none';
+
+        if (speed.previousElementSibling?.tagName === 'LABEL') {
+            speed.previousElementSibling.style.display = 'none';
+        }
+    }
+
+    $('team').addEventListener('input', renderTeamPicker);
+
+    const reset = el('button', 'chip', 'Restore DC & USA favorites');
+    reset.type = 'button';
+
+    reset.onclick = () => {
+        prefs.favorites = [...DEFAULT_FAVORITES];
+        save();
+        settings();
+    };
+
+    $('favorites').after(reset);
+}
+
+function renderTeamPicker() {
+    const picker = $('teamPicker');
+
+    if (!picker) return;
+
+    picker.replaceChildren();
+
+    const query = normalize($('team').value);
+
+    const available = [...new Set([
+        ...DEFAULT_FAVORITES,
+        ...data.events.flatMap(teams)
+    ])].sort();
+
+    const matches = available.filter(t =>
+        normalize(t).includes(query)
+    );
+
+    if (!matches.length) {
+        picker.append(
+            el('small', '', 'Use Add to save a custom team.')
+        );
+
+        return;
+    }
+
+    for (const t of matches) {
+        const selected = prefs.favorites.some(
+            f => normalize(f) === normalize(t)
+        );
+
+        const button = el(
+            'button',
+            'team-choice' + (selected ? ' selected' : '')
+        );
+
+        button.type = 'button';
+
+        button.append(
+            el('span', '', t),
+            el('span', '', selected ? '★' : '☆')
+        );
+
+        button.onclick = () => {
+            if (selected) {
+                prefs.favorites = prefs.favorites.filter(
+                    f => normalize(f) !== normalize(t)
+                );
+            } else {
+                prefs.favorites.push(t);
+            }
+
+            save();
+            settings();
+        };
+
+        picker.append(button);
+    }
+}
 
 function settings() {
+    createExtraSettings();
     themeSettings();
 
-    const sports = [
-        ...new Set([
-            ...data.sports.map(name),
-            ...data.events.map(sport)
-        ].filter(Boolean))
-    ].sort();
+    $('usaOnlyToggle').checked = prefs.usaOnly;
+
+    const sports = [...new Set([
+        ...(data.sports || []).map(name),
+        ...data.events.map(sport)
+    ].filter(Boolean))].sort();
 
     $('sports').replaceChildren();
 
@@ -409,20 +825,12 @@ function settings() {
         $('sports').append(l);
     }
 
-    $('teams').replaceChildren(
-        ...[...new Set(data.events.flatMap(teams))]
-            .sort()
-            .map(t => {
-                const o = el('option');
-                o.value = t;
-                return o;
-            })
-    );
-
     $('favorites').replaceChildren();
 
     for (const f of prefs.favorites) {
-        const b = el('button', 'chip', f + ' ×');
+        const b = el('button', 'chip', '★ ' + f + ' ×');
+
+        b.type = 'button';
 
         b.onclick = () => {
             prefs.favorites = prefs.favorites.filter(x => x !== f);
@@ -433,10 +841,242 @@ function settings() {
         $('favorites').append(b);
     }
 
-    $('speed').value = String(prefs.speed);
+    if ($('teams')) {
+        $('teams').replaceChildren(
+            ...[...new Set(data.events.flatMap(teams))]
+                .sort()
+                .map(t => {
+                    const o = el('option');
+                    o.value = t;
+                    return o;
+                })
+        );
+    }
+
+    renderTeamPicker();
 }
 
-// FETCH ESPN SCHEDULE
+// SCORE POPUP
+
+const scoreDialog = el('dialog');
+scoreDialog.id = 'scoreDialog';
+
+document.body.append(scoreDialog);
+
+scoreDialog.addEventListener('close', () => {
+    clearTimeout(scoreTimer);
+    scoreTimer = null;
+    activeGame = null;
+    scoreSession++;
+});
+
+function scoreTeam(t, showScore) {
+    const box = el('div', 'score-team');
+
+    if (!t) return box;
+
+    addLogo(box, t);
+
+    box.append(
+        el('div', 'score-team-name', name(t) || 'Team')
+    );
+
+    if (showScore) {
+        box.append(
+            el(
+                'div',
+                'score-number',
+                t.score === null || t.score === undefined
+                    ? '—'
+                    : String(t.score)
+            )
+        );
+    }
+
+    return box;
+}
+
+function renderScore(e, details, error) {
+    scoreDialog.replaceChildren();
+
+    const top = el('div', 'score-top');
+
+    const close = el('button', 'score-close', '×');
+
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close scoreboard');
+    close.onclick = () => scoreDialog.close();
+
+    top.append(
+        el('div', 'score-league', name(e.league)),
+        close
+    );
+
+    scoreDialog.append(top);
+
+    const state = details?.state || e.state || 'pre';
+
+    const away = details?.teams?.find(t => t.side === 'away') ||
+                 e.away_team;
+
+    const home = details?.teams?.find(t => t.side === 'home') ||
+                 e.home_team;
+
+    const board = el('div', 'score-board');
+
+    board.append(
+        scoreTeam(away, state !== 'pre'),
+        el('div', 'score-vs', state === 'pre' ? 'VS' : '—'),
+        scoreTeam(home, state !== 'pre')
+    );
+
+    scoreDialog.append(board);
+
+    const status = el(
+        'div',
+        'score-status',
+        state === 'in'
+            ? '● LIVE · ' +
+              (details?.status || e.statusDetail || 'In progress')
+            : details?.status ||
+              e.statusDetail ||
+              'Scheduled'
+    );
+
+    if (state === 'in') {
+        status.style.color = '#b83e3e';
+    }
+
+    scoreDialog.append(status);
+
+    const info = el('div', 'score-info');
+
+    const d = date(e);
+
+    info.append(
+        el('div', '', d.toLocaleString(undefined, {
+            weekday: 'long',
+            month: 'long',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit'
+        }))
+    );
+
+    if (e.venue?.name) {
+        info.append(el('div', '', e.venue.name));
+    }
+
+    const broadcast = details?.broadcast || e.broadcast;
+
+    if (broadcast) {
+        info.append(el('div', '', 'Watch on: ' + broadcast));
+    }
+
+    if (details?.updatedAt) {
+        info.append(
+            el('div', '',
+                'Score updated ' +
+                new Date(details.updatedAt).toLocaleTimeString()
+            )
+        );
+    }
+
+    if (state === 'in') {
+        info.append(
+            el('div', '', 'Automatically updates every 30 seconds')
+        );
+    }
+
+    if (error) {
+        info.append(
+            el('div', '', 'Score unavailable: ' + error)
+        );
+    }
+
+    scoreDialog.append(info);
+}
+
+async function updateScore() {
+    if (!activeGame || !scoreDialog.open) return;
+
+    const e = activeGame;
+    const session = scoreSession;
+
+    clearTimeout(scoreTimer);
+
+    const parts = String(e.id).split(':');
+
+    const path = e.path || parts[0];
+    const id = e.eventId || parts[1];
+
+    if (!path || !id) return;
+
+    let live = e.state === 'in' || e.status === 'live';
+
+    try {
+        const query = new URLSearchParams({ path, id });
+
+        const r = await fetch('/api/score?' + query);
+
+        const v = await r.json();
+
+        if (!r.ok) {
+            throw Error(v.error || 'Score unavailable');
+        }
+
+        if (session !== scoreSession || !scoreDialog.open) {
+            return;
+        }
+
+        renderScore(e, v);
+
+        live = v.state === 'in';
+
+    } catch (error) {
+        if (session !== scoreSession || !scoreDialog.open) {
+            return;
+        }
+
+        renderScore(e, null, error.message);
+    }
+
+    if (live && session === scoreSession && scoreDialog.open) {
+        scoreTimer = setTimeout(updateScore, 30000);
+    }
+}
+
+function openScore(e) {
+    clearTimeout(scoreTimer);
+
+    activeGame = e;
+    scoreSession++;
+
+    renderScore(e);
+
+    if (!scoreDialog.open) {
+        scoreDialog.showModal();
+    }
+
+    updateScore();
+}
+
+scoreDialog.addEventListener('click', event => {
+    if (event.target !== scoreDialog) return;
+
+    const bounds = scoreDialog.getBoundingClientRect();
+
+    if (
+        event.clientX < bounds.left ||
+        event.clientX > bounds.right ||
+        event.clientY < bounds.top ||
+        event.clientY > bounds.bottom
+    ) {
+        scoreDialog.close();
+    }
+});
+
+// FETCH SCHEDULE
 
 async function refresh() {
     if (busy) return;
@@ -471,7 +1111,7 @@ async function refresh() {
         } catch {}
 
         $('notice').textContent = v.stale
-            ? 'Showing saved schedule; provider temporarily unavailable.'
+            ? 'Showing saved schedule.'
             : v.possiblyIncomplete
                 ? 'Some leagues are temporarily unavailable.'
                 : '';
@@ -482,9 +1122,9 @@ async function refresh() {
             settings();
         }
 
-    } catch (e) {
+    } catch (error) {
         $('notice').textContent =
-            'Could not update: ' + e.message +
+            'Could not update: ' + error.message +
             (data.updatedAt ? ' — showing saved schedule.' : '');
 
         render();
@@ -494,7 +1134,7 @@ async function refresh() {
     }
 }
 
-// BUTTONS
+// SETTINGS BUTTONS
 
 $('settings').onclick = () => {
     settings();
@@ -503,11 +1143,10 @@ $('settings').onclick = () => {
 
 $('close').onclick = () => {
     $('panel').close();
-    lastTurn = Date.now();
 };
 
-$('favoriteForm').onsubmit = e => {
-    e.preventDefault();
+$('favoriteForm').onsubmit = event => {
+    event.preventDefault();
 
     const t = $('team').value.trim();
 
@@ -526,18 +1165,7 @@ $('favoriteForm').onsubmit = e => {
     settings();
 };
 
-$('speed').onchange = () => {
-    prefs.speed = Number($('speed').value);
-    save();
-};
-
-$('next').onclick = () => {
-    page++;
-    render();
-    lastTurn = Date.now();
-};
-
-// CLOCK AND AUTOMATIC ROTATION
+// CLOCK
 
 function tick() {
     const d = new Date();
@@ -554,22 +1182,7 @@ function tick() {
             month: 'long',
             day: 'numeric'
         });
-
-    if (
-        !$('panel').open &&
-        prefs.speed &&
-        Date.now() - lastTurn >= prefs.speed * 1000
-    ) {
-        page++;
-        render();
-        lastTurn = Date.now();
-    }
 }
-
-window.addEventListener('resize', () => {
-    page = 0;
-    render();
-});
 
 // START APPLICATION
 
@@ -577,12 +1190,7 @@ applyTheme();
 tick();
 render();
 
-if (
-    !data.updatedAt ||
-    Date.now() - Date.parse(data.updatedAt) >= 30 * 60 * 1000
-) {
-    refresh();
-}
+refresh();
 
 setInterval(tick, 1000);
-setInterval(refresh, 30 * 60 * 1000);
+setInterval(refresh, REFRESH);

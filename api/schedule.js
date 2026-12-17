@@ -6,28 +6,25 @@ const leagues = [
     ['basketball/wnba', 'Basketball', 'WNBA'],
     ['basketball/womens-college-basketball', 'Basketball', 'NCAA Women’s Basketball'],
     ['soccer/usa.nwsl', 'Soccer', 'NWSL'],
+    ['soccer/usa.usl.w', 'Soccer', 'USL Super League'],
     ['soccer/eng.w.1', 'Soccer', 'Women’s Super League'],
     ['soccer/uefa.wchampions', 'Soccer', 'Women’s Champions League'],
-    ['soccer/fifa.friendly.w', 'Soccer', 'Women’s International Friendlies'],
-    ['hockey/pwhl', 'Hockey', 'PWHL'],
-    ['volleyball/womens-college-volleyball', 'Volleyball', 'NCAA Women’s Volleyball'],
-    ['softball/college-softball', 'Softball', 'NCAA Softball'],
-    ['lacrosse/womens-college-lacrosse', 'Lacrosse', 'NCAA Women’s Lacrosse']
+    ['soccer/fifa.friendly.w', 'Soccer', 'International Friendlies'],
+    ['soccer/fifa.wwc', 'Soccer', 'Women’s World Cup'],
+    ['hockey/pwhl', 'Hockey', 'PWHL']
 ];
 
 let cached;
 let expires = 0;
 let pending;
 
-function day(offset) {
+function dateKey(value) {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone: 'America/New_York',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit'
-    }).formatToParts(
-        new Date(Date.now() + offset * 86400000)
-    );
+    }).formatToParts(new Date(value));
 
     const get = type =>
         parts.find(p => p.type === type).value;
@@ -35,17 +32,23 @@ function day(offset) {
     return get('year') + get('month') + get('day');
 }
 
+function day(offset) {
+    return dateKey(Date.now() + offset * 86400000);
+}
+
 function team(c) {
     const t = c?.team;
 
     return t ? {
-        name: t.displayName || t.name || t.shortDisplayName || '',
-        logo_url: t.logo || t.logos?.[0]?.href || null
+        id: t.id,
+        name: t.displayName || t.name || '',
+        abbreviation: t.abbreviation || '',
+        logo_url: t.logo || t.logos?.[0]?.href || null,
+        score: c.score ?? null
     } : null;
 }
 
 async function league([path, sport, league]) {
-    // Fetch by month instead of using rejected date ranges.
     const months = [...new Set([
         day(0).slice(0, 6),
         day(6).slice(0, 6)
@@ -62,7 +65,7 @@ async function league([path, sport, league]) {
 
         const r = await fetch(url, {
             headers: {
-                'Accept': 'application/json',
+                Accept: 'application/json',
                 'User-Agent': 'Mozilla/5.0'
             },
             signal: AbortSignal.timeout(15000)
@@ -84,7 +87,7 @@ async function league([path, sport, league]) {
     const start = day(0);
     const end = day(6);
 
-    return events.map(e => {
+    const result = events.map(e => {
         const c = e.competitions?.[0] || {};
         const state = (c.status || e.status)?.type || {};
 
@@ -96,8 +99,15 @@ async function league([path, sport, league]) {
             c.competitors?.find(t => t.homeAway === 'away')
         );
 
+        const broadcasts = [
+            ...(c.broadcasts || []).flatMap(b => b.names || []),
+            ...(c.geoBroadcasts || []).map(b => b.media?.shortName)
+        ].filter(Boolean);
+
         return {
             id: `${path}:${e.id}`,
+            eventId: String(e.id),
+            path,
 
             title: away && home
                 ? `${away.name} vs. ${home.name}`
@@ -108,14 +118,22 @@ async function league([path, sport, league]) {
             sport,
             league,
 
+            international: path.startsWith('soccer/fifa.'),
+
             home_team: home,
             away_team: away,
+
+            state: state.state || 'pre',
 
             status: state.completed
                 ? 'final'
                 : state.state === 'in'
                     ? 'live'
                     : state.description || 'scheduled',
+
+            statusDetail: state.detail || '',
+
+            broadcast: [...new Set(broadcasts)].join(', '),
 
             venue: {
                 name: c.venue?.fullName,
@@ -128,21 +146,16 @@ async function league([path, sport, league]) {
             return false;
         }
 
-        const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'America/New_York',
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        }).formatToParts(new Date(e.event_date));
-
-        const get = type =>
-            parts.find(p => p.type === type).value;
-
-        const d = get('year') + get('month') + get('day');
+        const d = dateKey(e.event_date);
 
         return d >= start && d <= end;
     });
+
+    return [...new Map(
+        result.map(e => [e.id, e])
+    ).values()];
 }
+
 async function load() {
     const results = await Promise.allSettled(
         leagues.map(league)
