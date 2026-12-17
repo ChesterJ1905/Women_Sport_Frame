@@ -1,66 +1,187 @@
-const BASE = 'https://www.watchwomensportsirl.com/api';
-const TTL = 6 * 60 * 60 * 1000;
-let cached, expires = 0, pending;
+
+const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
+const TTL = 30 * 60 * 1000;
+
+const leagues = [
+    ['basketball/wnba', 'Basketball', 'WNBA'],
+    ['basketball/womens-college-basketball', 'Basketball', 'NCAA Women’s Basketball'],
+    ['soccer/usa.nwsl', 'Soccer', 'NWSL'],
+    ['soccer/eng.w.1', 'Soccer', 'Women’s Super League'],
+    ['soccer/uefa.wchampions', 'Soccer', 'Women’s Champions League'],
+    ['soccer/fifa.friendly.w', 'Soccer', 'Women’s International Friendlies'],
+    ['hockey/pwhl', 'Hockey', 'PWHL'],
+    ['volleyball/womens-college-volleyball', 'Volleyball', 'NCAA Women’s Volleyball'],
+    ['softball/college-softball', 'Softball', 'NCAA Softball'],
+    ['lacrosse/womens-college-lacrosse', 'Lacrosse', 'NCAA Women’s Lacrosse']
+];
+
+let cached;
+let expires = 0;
+let pending;
+
 function day(offset) {
-  const d = new Date(Date.now() + offset * 86400000);
-  return new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(
+        new Date(Date.now() + offset * 86400000)
+    ).replace(/-/g, '');
 }
-async function request(path) {
-    const url = BASE + path;
 
-    const headers = {
-        Accept: 'application/json'
-    };
+function team(c) {
+    const t = c?.team;
 
-    if (process.env.WWS_API_KEY) {
-        headers['X-API-Key'] = process.env.WWS_API_KEY;
-    }
+    return t ? {
+        name: t.displayName || t.name || t.shortDisplayName || '',
+        logo_url: t.logo || t.logos?.[0]?.href || null
+    } : null;
+}
+
+async function league([path, sport, league]) {
+    const url =
+        `${BASE}/${path}/scoreboard?dates=${day(0)}-${day(6)}&limit=1000` +
+        (path === 'basketball/womens-college-basketball'
+            ? '&groups=50'
+            : '');
 
     const r = await fetch(url, {
-        headers,
-        signal: AbortSignal.timeout(15000)
+        headers: {
+            Accept: 'application/json'
+        },
+        signal: AbortSignal.timeout(12000)
     });
 
-    const text = await r.text();
-
     if (!r.ok) {
-        throw new Error(`Sports API returned HTTP ${r.status}`);
+        throw Error(`HTTP ${r.status}`);
+    }
+
+    const data = await r.json();
+
+    if (!Array.isArray(data.events)) {
+        throw Error('Unexpected ESPN response');
+    }
+
+    return data.events.map(e => {
+        const c = e.competitions?.[0] || {};
+        const state = (c.status || e.status)?.type || {};
+
+        const home = team(
+            c.competitors?.find(t => t.homeAway === 'home')
+        );
+
+        const away = team(
+            c.competitors?.find(t => t.homeAway === 'away')
+        );
+
+        return {
+            id: `${path}:${e.id}`,
+
+            title: away && home
+                ? `${away.name} vs. ${home.name}`
+                : e.name,
+
+            event_date: c.date || e.date,
+
+            sport,
+            league,
+
+            home_team: home,
+            away_team: away,
+
+            status: state.completed
+                ? 'final'
+                : state.state === 'in'
+                    ? 'live'
+                    : state.description || 'scheduled',
+
+            venue: {
+                name: c.venue?.fullName,
+                city: c.venue?.address?.city
+            }
+        };
+
+    }).filter(e =>
+        Number.isFinite(Date.parse(e.event_date))
+    );
+}
+
+async function load() {
+    const results = await Promise.allSettled(
+        leagues.map(league)
+    );
+
+    const errors = results.flatMap((r, i) =>
+        r.status === 'rejected'
+            ? [`${leagues[i][2]}: ${r.reason.message}`]
+            : []
+    );
+
+    if (errors.length === leagues.length) {
+        throw Error(errors.join('; '));
+    }
+
+    const events = results.flatMap(r =>
+        r.status === 'fulfilled' ? r.value : []
+    );
+
+    return {
+        events,
+        sports: [...new Set(leagues.map(l => l[1]))],
+        updatedAt: new Date().toISOString(),
+        possiblyIncomplete: errors.length > 0,
+        errors
+    };
+}
+
+export default async function handler(req, res) {
+    if (req.method !== 'GET') {
+        return res.status(405).json({
+            error: 'Method not allowed'
+        });
     }
 
     try {
-        return JSON.parse(text);
-    } catch {
-        throw new Error(
-            `Provider returned non-JSON data from ${r.url}`
+        if (!cached || Date.now() >= expires) {
+            if (!pending) {
+                pending = load()
+                    .then(v => {
+                        cached = v;
+                        expires = Date.now() + TTL;
+                    })
+                    .finally(() => {
+                        pending = null;
+                    });
+            }
+
+            await pending;
+        }
+
+        res.setHeader(
+            'Cache-Control',
+            'public, max-age=300'
         );
+
+        res.setHeader(
+            'Vercel-CDN-Cache-Control',
+            'public, s-maxage=1800, stale-while-revalidate=600'
+        );
+
+        return res.status(200).json(cached);
+
+    } catch (e) {
+        console.error(e);
+
+        res.setHeader('Cache-Control', 'no-store');
+
+        return cached
+            ? res.status(200).json({
+                ...cached,
+                stale: true
+            })
+            : res.status(502).json({
+                error: e.message
+            });
     }
-}
-function array(body, key) {
-  const a = [body, body?.[key], body?.data, body?.data?.[key], body?.results].find(Array.isArray);
-  if (!a) throw new Error(`Unexpected ${key} response`);
-  return a;
-}
-async function load() {
-  const batches = await Promise.all(Array.from({length:7},(_,i)=>request(`/events?start=${day(i)}&end=${day(i)}&limit=500`).then(b=>array(b,'events'))));
-  const events = [...new Map(batches.flat().map(e=>[e.id || e.slug || `${e.title}-${e.event_date}`,e])).values()];
-  let sports;
-  try { sports = array(await request('/sports'),'sports'); } catch { sports = cached?.sports || []; }
-  return {events,sports,updatedAt:new Date().toISOString(), possiblyIncomplete:batches.some(b=>b.length>=500)};
-}
-export default async function handler(req,res) {
-  if(req.method !== 'GET') return res.status(405).json({error:'Method not allowed'});
-  try {
-    if (!cached || Date.now() >= expires) {
-      if (!pending) pending = load().then(data=>{cached=data;expires=Date.now()+TTL;}).finally(()=>{pending=null;});
-      await pending;
-    }
-    res.setHeader('Cache-Control','public, max-age=300');
-    res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=21600, stale-while-revalidate=600');
-    return res.status(200).json(cached);
-  } catch(e) {
-    res.setHeader('Cache-Control','public, max-age=300');
-    res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage=1800');
-    if(cached) return res.status(200).json({...cached,stale:true});
-    return res.status(502).json({error:e.message});
-  }
 }
