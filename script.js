@@ -340,6 +340,7 @@ function teams(e) {
 }
 
 function isUSA(e) {
+    if (e.usa) return true;
     return [e.home_team, e.away_team].some(t => {
         const n = normalize(name(t));
         const a = normalize(t && t.abbreviation);
@@ -357,28 +358,19 @@ function isUSA(e) {
 }
 
 function isInternational(e) {
-    return e.international ||
-           (e.path || "").startsWith('soccer/fifa.') ||
+    if (typeof e.international === 'boolean') return e.international;
+    return (e.path || "").startsWith('soccer/fifa.') ||
            String(e.id).startsWith('soccer/fifa.');
 }
 
 function favorite(e) {
     return prefs.favorites.some(f => {
         const target = normalize(f);
-
         if (!target) return false;
-
-        if (
-            ['team usa', 'usa', 'united states'].includes(target) &&
-            isUSA(e)
-        ) {
-            return true;
+        if (['team usa', 'usa', 'united states', 'uswnt'].includes(target)) {
+            return isInternational(e) && isUSA(e);
         }
-
-        return teams(e).some(t =>
-            (' ' + normalize(t) + ' ')
-                .includes(' ' + target + ' ')
-        );
+        return teams(e).some(t => normalize(t) === target);
     });
 }
 
@@ -436,36 +428,7 @@ for (const key of ['background', 'accent']) {
         prefs[key] = $(key).value;
         applyTheme();
         storePreferences();
-        if (key === 'accent') themeSettings();
     };
-}
-
-function themeSettings() {
-    if (!$('palette')) return;
-
-    $('palette').textContent = '';
-
-    for (const [key, [label, color]] of Object.entries(palette)) {
-        const b = el('button', 'swatch', label);
-
-        b.type = 'button';
-        b.style.background = color;
-
-        b.setAttribute(
-            'aria-pressed',
-            String(!prefs.accent && prefs.theme === key)
-        );
-
-        b.onclick = () => {
-            prefs.theme = key;
-            delete prefs.accent;
-            applyTheme();
-            save();
-            themeSettings();
-        };
-
-        $('palette').append(b);
-    }
 }
 
 // TEAM LOGOS
@@ -534,11 +497,13 @@ function filtered() {
             return false;
         }
 
+        if (prefs.favoritesOnly && !favorite(e)) return false;
+
         if (!sportEnabled(levelOf(e), sport(e))) {
             return false;
         }
 
-        if (/cancelled|canceled|completed|final|postponed/i
+        if (e.state === 'post' || /cancelled|canceled|completed|^final|postponed/i
                 .test(String(e.status || ''))) {
             return false;
         }
@@ -623,7 +588,7 @@ function render() {
 
         timeBox.append(
             el('div', '',
-                d.toLocaleTimeString(undefined, {
+                e.leaderboard ? 'Tournament' : d.toLocaleTimeString(undefined, {
                     hour: 'numeric',
                     minute: '2-digit'
                 })
@@ -654,7 +619,7 @@ function render() {
 
         middle.append(
             el('div', 'meta',
-                [sport(e), venue].filter(Boolean).join(' · ')
+                [sport(e), e.competition, venue].filter(Boolean).join(' · ')
             )
         );
 
@@ -706,6 +671,11 @@ function render() {
 
 function createExtraSettings() {
     if ($('usaOnlyToggle')) return;
+
+    $('favoritesOnly').onchange = () => {
+        prefs.favoritesOnly = $('favoritesOnly').checked;
+        save();
+    };
 
     const section = el('div', 'extra-setting');
 
@@ -849,7 +819,7 @@ function sportSettings() {
 
 function settings() {
     createExtraSettings();
-    themeSettings();
+    $('favoritesOnly').checked = !!prefs.favoritesOnly;
 
     $('usaOnlyToggle').checked = prefs.usaOnly;
 
@@ -963,13 +933,23 @@ function renderScore(e, details, error) {
     const home = scoreSide('home', e.home_team);
 
     const board = el('div', 'score-board');
-
-    board.append(
-        scoreTeam(away, state !== 'pre'),
-        el('div', 'score-vs', state === 'pre' ? 'VS' : '—'),
-        scoreTeam(home, state !== 'pre')
-    );
-
+    if (e.leaderboard) {
+        board.style.display = 'block';
+        board.append(el('h3', '', e.title));
+        const leaders = details && details.leaderboard || e.leaderboard;
+        if (state !== 'pre') {
+            for (const entry of leaders) {
+                board.append(el('div', 'golf-entry', [entry.name, entry.score].join('  ')));
+            }
+        }
+    } else {
+        if (e.competition) board.classList.add('tennis-board');
+        board.append(
+            scoreTeam(away, state !== 'pre'),
+            el('div', 'score-vs', state === 'pre' ? 'VS' : '—'),
+            scoreTeam(home, state !== 'pre')
+        );
+    }
     scoreDialog.append(board);
 
     const status = el(
@@ -993,7 +973,8 @@ function renderScore(e, details, error) {
 
     const d = date(e);
 
-    info.append(
+    if (e.competition) info.append(el('div', '', e.competition));
+    if (!e.leaderboard) info.append(
         el('div', '', d.toLocaleString(undefined, {
             weekday: 'long',
             month: 'long',
@@ -1056,6 +1037,9 @@ async function updateScore() {
 
     try {
         const query = new URLSearchParams({ path, id });
+        if (e.competition || e.leaderboard) {
+            query.set('date', e.scoreDate || date(e).toISOString().slice(0, 10).replace(/-/g, ''));
+        }
 
         const r = await fetch('/api/score?' + query);
 

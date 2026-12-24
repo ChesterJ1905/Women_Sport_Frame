@@ -1,3 +1,4 @@
+import { individual, individualScore } from '../individual.js';
 import { team } from '../team.js';
 
 import { leagues, superLeague } from '../leagues.js';
@@ -25,7 +26,12 @@ export default async function handler(req, res) {
     }
 
     try {
-        if (path === superLeague) {
+        if (individual(path)) {
+            const score = await individualScore(BASE, path, id, req.query.date);
+            res.setHeader('Cache-Control', 'public, max-age=20');
+            return res.status(200).json(score);
+        }
+        if (path === superLeague && !/^\d+$/.test(id)) {
             const score = await superScore(id);
             res.setHeader('Cache-Control', 'public, max-age=20');
             return res.status(200).json(score);

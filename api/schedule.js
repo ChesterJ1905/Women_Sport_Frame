@@ -1,6 +1,7 @@
 import { team } from '../team.js';
 
-import { leagues, superLeague } from '../leagues.js';
+import { individual, tournaments } from '../individual.js';
+import { leagues, superLeague, internationalPaths } from '../leagues.js';
 import { fixtures } from '../super-league.js';
 
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
@@ -29,7 +30,6 @@ function day(offset) {
 }
 
 async function league([path, sport, league]) {
-    if (path === superLeague) return fixtures(day(0), day(6), dateKey, league);
     const months = [...new Set([
         day(0).slice(0, 6),
         day(6).slice(0, 6)
@@ -81,7 +81,7 @@ async function league([path, sport, league]) {
     const start = day(0);
     const end = day(6);
 
-    const result = events.map(e => {
+    const parsed = individual(path) ? tournaments(events, path, sport, league) : events.map(e => {
         const c = e.competitions?.[0] || {};
         const state = (c.status || e.status)?.type || {};
 
@@ -112,7 +112,7 @@ async function league([path, sport, league]) {
             sport,
             league,
 
-            international: path.startsWith('soccer/fifa.'),
+            international: internationalPaths.has(path),
 
             home_team: home,
             away_team: away,
@@ -135,13 +135,20 @@ async function league([path, sport, league]) {
             }
         };
 
-    }).filter(e => {
+    });
+
+    const result = parsed.filter(e => {
         if (!Number.isFinite(Date.parse(e.event_date))) {
             return false;
         }
 
         const d = dateKey(e.event_date);
 
+        if (e.end && d < start && dateKey(e.end) >= start) {
+            e.scoreDate = d;
+            e.event_date = new Date().toISOString();
+            return true;
+        }
         return d >= start && d <= end;
     });
 
@@ -152,7 +159,10 @@ async function league([path, sport, league]) {
 
 async function load() {
     const results = await Promise.allSettled(
-        leagues.map(league)
+        leagues.map(entry => league(entry).catch(error => {
+            if (entry[0] === superLeague) return fixtures(day(0), day(6), dateKey, entry[2]);
+            throw error;
+        }))
     );
 
     const errors = results.flatMap((r, i) =>
@@ -174,7 +184,7 @@ async function load() {
         sports: [...new Set(leagues.map(l => l[1]))],
         sportGroups: leagues.map(([path, sport, league]) => ({
             sport, level: league.startsWith('NCAA') ? 'College' :
-                path.startsWith('soccer/fifa.') ? 'International' : 'Professional'
+                internationalPaths.has(path) ? 'International' : 'Professional'
         })),
         updatedAt: new Date().toISOString(),
         possiblyIncomplete: errors.length > 0,
