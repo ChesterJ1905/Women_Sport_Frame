@@ -17,5 +17,3 @@ The professional soccer settings separate the NWSL (including the Challenge Cup)
 The schedule rolls over at local midnight and retries after network failures. On HTTPS or localhost, browsers with service workers can reopen the app offline after a successful visit. Stored schedules may be stale. Logo availability depends on the browser cache.
 
 Visible live cards check for score changes about once a minute. The open scoreboard checks every 30 seconds. Use Settings to keep completed games for the rest of the day, adjust schedule text and logo sizes, or schedule page dimming in local time. Dimming leaves the settings panel readable and does not change device brightness.
-
-Export downloads a JSON file with preferences, including favorites. Import replaces preferences with the selected settings file. File selection and downloads depend on the frame browser.

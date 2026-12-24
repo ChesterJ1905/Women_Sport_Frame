@@ -570,80 +570,6 @@ function selectSports(enabled) {
 $('allSports').onclick = () => selectSports(true);
 $('noSports').onclick = () => selectSports(false);
 
-$('exportPrefs').onclick = () => {
-    const file = new Blob([JSON.stringify({ frameVersion: 1, prefs }, null, 2)], { type: 'application/json' });
-    const link = el('a');
-    link.href = URL.createObjectURL(file);
-    link.download = 'sports-frame-settings.json';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-};
-
-function parsePreferences(text) {
-    const { frameVersion, prefs: source } = JSON.parse(text);
-    const names = list => Array.isArray(list) && list.every(x => typeof x === 'string' && x.length <= 250);
-    if (frameVersion !== 1 || !source || !names(source.favorites) || !names(source.disabled)) throw Error();
-    const result = { favorites: source.favorites, disabled: source.disabled, favoritesInitializedV2: true };
-    for (const key of ['usaOnly', 'favoritesOnly', 'alwaysFavorites', 'showFinals', 'night']) {
-        if (key in source && typeof source[key] !== 'boolean') throw Error();
-        result[key] = !!source[key];
-    }
-    if (source.sportChoices) {
-        result.sportChoices = {};
-        for (const [key, value] of Object.entries(source.sportChoices)) {
-            if (!/^(Professional|International|College):/.test(key) || typeof value !== 'boolean') throw Error();
-            result.sportChoices[key] = value;
-        }
-    }
-    for (const key of ['nightStart', 'nightEnd', 'accent', 'background', 'textSize', 'logoSize']) {
-        if (!(key in source)) continue;
-        const pattern = key.startsWith('night') ? /^([01]\d|2[0-3]):[0-5]\d$/ :
-            key.endsWith('Size') ? /^(small|medium|large)$/ : /^#[a-f0-9]{6}$/i;
-        if (typeof source[key] !== 'string' || !pattern.test(source[key])) throw Error();
-        result[key] = source[key];
-    }
-    result.theme = Object.keys(palette).includes(source.theme) ? source.theme : 'lavender';
-    return result;
-}
-
-$('importPrefs').onclick = () => $('prefsFile').click();
-$('prefsFile').onchange = () => {
-    const file = $('prefsFile').files[0];
-    if (!file) return;
-    $('prefsFile').value = '';
-    const fail = () => { $('prefsNotice').textContent = 'Choose a valid sports frame settings file.'; };
-    if (file.size > 1000000) return fail();
-    const reader = new FileReader();
-    reader.onerror = fail;
-    reader.onload = () => {
-        let imported;
-        try { imported = parsePreferences(reader.result); } catch { return fail(); }
-        prefs = imported;
-        applyTheme();
-        displaySettings();
-        save();
-        settings();
-        $('prefsNotice').textContent = 'Preferences imported.';
-    };
-    reader.readAsText(file);
-};
-
-let nextFavorites = [];
-function countdown(now) {
-    const next = nextFavorites.find(e => e.state !== 'in' && !completed(e) && date(e) > now);
-    if (!next) {
-        $('countdown').textContent = '';
-        return;
-    }
-    const minutes = Math.ceil((date(next) - now) / 60000);
-    const hours = Math.floor(minutes / 60);
-    const time = (hours >= 24 ? Math.floor(hours / 24) + 'd ' : '') +
-        (hours ? hours % 24 + 'h ' : '') + minutes % 60 + 'm';
-    $('countdown').textContent = '★ ' + next.title + ' in ' + time;
-}
-
 function completed(e) {
     return e.state === 'post' || /completed|^final/i.test(e.status || '');
 }
@@ -760,8 +686,6 @@ function render() {
     tomorrow.setDate(now.getDate() + 1);
     const todayKey = day(now);
     const tomorrowKey = day(tomorrow);
-    nextFavorites = list.filter(e => !completed(e) && e.state !== 'in' && !e.leaderboard && favorite(e));
-    countdown(now);
 
     let previousDay = '';
 
@@ -1485,7 +1409,6 @@ function tick() {
         if (lookup.length) loadDirectory();
     }
     lastDay = key;
-    countdown(d);
     dimAt(d);
 
     $('clock').textContent =
