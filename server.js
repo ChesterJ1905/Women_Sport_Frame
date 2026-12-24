@@ -4,6 +4,7 @@ import schedule from './api/schedule.js';
 import score from './api/score.js';
 
 const files = new Map([
+    ['/catalog.json', 'application/json'],
     ['/index.html', 'text/html'],
     ['/style.css', 'text/css'],
     ['/script.js', 'text/javascript']

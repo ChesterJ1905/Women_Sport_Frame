@@ -31,6 +31,8 @@ let prefs = {
     ...read(KEY, {})
 };
 
+prefs.favorites = prefs.favorites.filter(f => !f.includes(' · '));
+
 // Apply new favorites once, without overriding future changes.
 if (!prefs.favoritesInitializedV2) {
     prefs.favorites = [...new Set([
@@ -312,6 +314,7 @@ const sport = e => name(e.sport) || 'Other';
 const normalize = s =>
     String(s || '')
         .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l')
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .trim();
 
@@ -333,10 +336,9 @@ function day(d) {
 }
 
 function teams(e) {
-    return [
-        name(e.home_team),
-        name(e.away_team)
-    ].filter(Boolean);
+    const names = [name(e.home_team), name(e.away_team)].filter(Boolean);
+    if (e.path === 'tennis/wta') return [].concat(...names.map(t => t.split(/\s*\/\s*/)));
+    return names;
 }
 
 function isUSA(e) {
@@ -499,7 +501,7 @@ function filtered() {
 
         if (prefs.favoritesOnly && !favorite(e)) return false;
 
-        if (!sportEnabled(levelOf(e), sport(e))) {
+        if (!sportEnabled(levelOf(e), competitionFilter(e))) {
             return false;
         }
 
@@ -710,67 +712,85 @@ function createExtraSettings() {
 
     $('favoriteForm').after(picker);
 
+    $('directory').onchange = () => {
+        $('team').value = '';
+        renderTeamPicker();
+    };
     $('team').addEventListener('input', renderTeamPicker);
+}
+
+let directory = {};
+let lookup = [];
+let loadingDirectory = false;
+
+async function loadDirectory() {
+    if (loadingDirectory || lookup.length) return;
+    loadingDirectory = true;
+    try {
+        const response = await fetch('/catalog.json');
+        if (!response.ok) throw Error('Directory unavailable');
+        const { groups } = await response.json();
+        directory = groups;
+        const priority = ['WTA Tennis', 'Women’s Super League', 'Women’s Champions League', 'WNBA', 'NWSL'];
+        for (const key of new Set(priority.concat(Object.keys(directory).sort()))) {
+            if (!directory[key]) continue;
+            const option = el('option', '', key);
+            option.value = key;
+            $('directory').append(option);
+        }
+        lookup = [...new Set([].concat(...Object.values(directory)))].sort();
+    } catch {
+        // Upcoming participants and manual entries still work offline.
+    } finally {
+        loadingDirectory = false;
+        renderTeamPicker();
+    }
+}
+
+function availableNames() {
+    const group = directory[$('directory').value];
+    if (group) return group;
+    return [...new Set([].concat(...data.events.map(teams), DEFAULT_FAVORITES, lookup))];
 }
 
 function renderTeamPicker() {
     const picker = $('teamPicker');
-
     if (!picker) return;
-
     picker.textContent = '';
-
+    picker.scrollTop = 0;
     const query = normalize($('team').value);
-
-    const available = [...new Set([
-        ...DEFAULT_FAVORITES,
-        ...[].concat(...data.events.map(teams))
-    ])].sort();
-
-    const matches = available.filter(t =>
-        normalize(t).includes(query)
-    );
-
+    const matches = availableNames().filter(t => !query || normalize(t).includes(query));
+    const selected = new Set(prefs.favorites.map(normalize));
     if (!matches.length) {
-        picker.append(
-            el('small', '', 'Use Add to save a custom team.')
-        );
-
+        picker.append(el('small', '', loadingDirectory ? 'Loading directory…' : 'Use Add to save a custom name.'));
         return;
     }
-
-    for (const t of matches) {
-        const selected = prefs.favorites.some(
-            f => normalize(f) === normalize(t)
-        );
-
-        const button = el(
-            'button',
-            'team-choice' + (selected ? ' selected' : '')
-        );
-
-        button.type = 'button';
-
-        button.append(
-            el('span', '', t),
-            el('span', '', selected ? '★' : '☆')
-        );
-
-        button.onclick = () => {
-            if (selected) {
-                prefs.favorites = prefs.favorites.filter(
-                    f => normalize(f) !== normalize(t)
-                );
-            } else {
-                prefs.favorites.push(t);
-            }
-
-            save();
-            settings();
-        };
-
-        picker.append(button);
+    // Limit DOM size on the photo frame. Search always covers the full directory.
+    let index = 0;
+    function more() {
+        for (const t of matches.slice(index, index + 50)) {
+            const active = selected.has(normalize(t));
+            const button = el('button', 'team-choice' + (active ? ' selected' : ''));
+            button.type = 'button';
+            button.setAttribute('aria-pressed', String(active));
+            button.append(el('span', '', t), el('span', '', active ? '★' : '☆'));
+            button.onclick = () => {
+                if (active) prefs.favorites = prefs.favorites.filter(f => normalize(f) !== normalize(t));
+                else prefs.favorites.push(t);
+                save();
+                settings();
+            };
+            picker.append(button);
+        }
+        index += 50;
+        if (index < matches.length) {
+            const next = el('button', 'chip', 'Show more');
+            next.type = 'button';
+            next.onclick = () => { next.remove(); more(); };
+            picker.append(next);
+        }
     }
+    more();
 }
 
 function levelOf(e) {
@@ -782,7 +802,22 @@ function sportKey(level, label) {
     return level + ':' + normalize(label);
 }
 
+const soccerFilters = {
+    'soccer/eng.w.1': 'Women’s Super League',
+    'soccer/uefa.wchampions': 'UEFA Women’s Champions League',
+    'soccer/uefa.wchampions_qual': 'UEFA Women’s Champions League'
+};
+
+function competitionFilter(e) {
+    if (levelOf(e) !== 'Professional' || sport(e) !== 'Soccer') return sport(e);
+    return soccerFilters[e.path] || 'Other soccer';
+}
+
 function sportEnabled(level, label) {
+    if (level === 'Professional' && Object.values(soccerFilters).concat('Other soccer').includes(label)) {
+        const choice = sportKey(level, label);
+        if (!prefs.sportChoices || !(choice in prefs.sportChoices)) return sportEnabled(level, 'Soccer');
+    }
     const key = sportKey(level, label);
     if (prefs.sportChoices && key in prefs.sportChoices) return prefs.sportChoices[key];
     return !prefs.disabled.includes(normalize(label));
@@ -795,6 +830,9 @@ function sportSettings() {
     $('sports').textContent = '';
     for (const level of ['Professional', 'College', 'International']) {
         const labels = [...new Set(groups.filter(g => g.level === level).map(g => g.sport))].sort();
+        if (level === 'Professional' && labels.includes('Soccer')) {
+            labels.splice(labels.indexOf('Soccer'), 1, ...new Set(Object.values(soccerFilters)), 'Other soccer');
+        }
         if (!labels.length) continue;
         const group = el('fieldset', 'sport-group');
         group.append(el('legend', '', level));
@@ -839,19 +877,6 @@ function settings() {
         };
 
         $('favorites').append(b);
-    }
-
-    if ($('teams')) {
-        $('teams').textContent = '';
-        $('teams').append(
-            ...[...new Set([].concat(...data.events.map(teams)))]
-                .sort()
-                .map(t => {
-                    const o = el('option');
-                    o.value = t;
-                    return o;
-                })
-        );
     }
 
     renderTeamPicker();
@@ -1166,6 +1191,7 @@ async function refresh() {
 
 $('settings').onclick = () => {
     settings();
+    loadDirectory();
     $('panel').showModal();
     $('panel').scrollTop = 0;
 };
@@ -1177,7 +1203,8 @@ $('doneBottom').onclick = $('close').onclick = () => {
 $('favoriteForm').onsubmit = event => {
     event.preventDefault();
 
-    const t = $('team').value.trim();
+    const input = $('team').value.trim();
+    const t = availableNames().find(n => normalize(n) === normalize(input)) || input;
 
     if (
         t &&

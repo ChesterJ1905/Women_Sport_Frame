@@ -68,3 +68,6 @@ body .game.favorite, .game .league, .team-mark, .choices label, .chip,
 
 .tennis-board .score-number { font-size: 32px; }
 .golf-entry { padding: 6px 0; border-bottom: 1px solid var(--line); }
+
+#directory { width: 100%; margin-bottom: 10px; background: var(--panel); color: #292824; }
+#teamPicker button { width: 100%; text-align: left; }
