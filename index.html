@@ -1,8 +1,8 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Women's Sports | Schedule</title><link rel="stylesheet" href="style.css"></head><body><div id="dimmer" aria-hidden="true"></div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Women's Sports | Schedule</title><link rel="stylesheet" href="style.css?v=frame2"></head><body><div id="dimmer" aria-hidden="true"></div>
 <header><button id="settings" aria-label="Open settings" title="Settings">⚙</button><div><h1>Women's Sports</h1></div><div class="clock"><strong id="clock"></strong><span id="date"></span></div></header>
 <main><div class="sectionhead"><h2>Upcoming games</h2></div><div id="notice" role="status"></div><div id="games"></div></main>
 <footer><span id="updated"></span></footer>
-<dialog id="panel"><div class="dialoghead"><h2>Settings</h2><div class="panel-actions">
+<div id="settingsLayer" hidden><section id="panel" role="dialog" aria-modal="true" aria-label="Settings"><div class="dialoghead"><h2>Settings</h2><div class="panel-actions">
 <button id="settingsUp" aria-label="Scroll settings up">↑</button>
 <button id="settingsDown" aria-label="Scroll settings down">↓</button>
 <button id="close">Done</button></div></div>
@@ -13,4 +13,4 @@
 <label><input id="night" type="checkbox"> Dim the frame at night</label>
 <div id="nightTimes"><label>From <input id="nightStart" type="time" required></label> <label>Until <input id="nightEnd" type="time" required></label></div>
 </div>
-<button id="doneBottom">Done</button></div></dialog><script type="module" src="script.js"></script></body></html>
+<button id="doneBottom">Done</button></div></section></div><script type="module" src="script.js?v=frame2"></script></body></html>

@@ -102,11 +102,32 @@ body.dim #scoreDialog { filter:brightness(.6); }
 
 /* One touch scroller inside the modal, with controls outside its scroll area. */
 html.settings-open, html.settings-open body { overflow: hidden !important; }
-#panel[open] {
+#settings { position: fixed; z-index: 10; width: 48px; height: 48px; }
+#settingsLayer[hidden] { display: none; }
+#settingsLayer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 110;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: rgba(36, 33, 31, .4);
+}
+#panel h3 { margin: 22px 0 7px; }
+#panel p { font-size: 14px; margin-bottom: 12px; }
+#panel {
+    width: 94%;
+    max-width: 680px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 15px 70px #0002;
     display: flex;
     flex-direction: column;
-    position: fixed;
-    height: 90vh;
+    height: 90%;
     padding: 0;
     overflow: hidden;
 }

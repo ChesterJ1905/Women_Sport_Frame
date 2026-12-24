@@ -643,7 +643,7 @@ function mergeScore(game, value) {
 }
 
 async function pollCards() {
-    if (polling || $('panel').open || document.hidden || !navigator.onLine) return;
+    if (polling || !$('settingsLayer').hidden || document.hidden || !navigator.onLine) return;
     polling = true;
     try {
         const now = Date.now();
@@ -1348,7 +1348,7 @@ async function refresh() {
                 ? 'Unavailable leagues: ' + (v.errors || []).map(message => message.split(':')[0]).join(', ')
                 : '';
         render();
-        if ($('panel').open) sportSettings();
+        if (!$('settingsLayer').hidden) sportSettings();
         pollCards();
     } catch (error) {
         $('notice').textContent = 'Could not update. Retrying automatically.' +
@@ -1368,7 +1368,7 @@ window.addEventListener('offline', offlineNotice);
 window.addEventListener('online', () => {
     failedLogos.clear();
     refresh();
-    if ($('panel').open) loadDirectory();
+    if (!$('settingsLayer').hidden) loadDirectory();
 });
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -1379,16 +1379,32 @@ document.addEventListener('visibilitychange', () => {
 
 // SETTINGS BUTTONS
 
+const settingsLayer = $('settingsLayer');
 $('settings').onclick = () => {
-    settings();
-    loadDirectory();
-    $('panel').showModal();
+    settingsLayer.hidden = false;
     document.documentElement.classList.add('settings-open');
     $('settingsBody').scrollTop = 0;
+    $('close').focus();
+    settings();
+    loadDirectory();
 };
 
-$('panel').addEventListener('close', () => {
+function closeSettings() {
+    settingsLayer.hidden = true;
     document.documentElement.classList.remove('settings-open');
+    $('settings').focus();
+    pollCards();
+}
+
+settingsLayer.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeSettings();
+    if (event.key !== 'Tab') return;
+    const first = $('settingsUp');
+    const last = $('doneBottom');
+    if (event.shiftKey && event.target === first || !event.shiftKey && event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+    }
 });
 
 function scrollSettings(direction) {
@@ -1398,10 +1414,7 @@ function scrollSettings(direction) {
 $('settingsUp').onclick = () => scrollSettings(-1);
 $('settingsDown').onclick = () => scrollSettings(1);
 
-$('doneBottom').onclick = $('close').onclick = () => {
-    $('panel').close();
-    pollCards();
-};
+$('doneBottom').onclick = $('close').onclick = closeSettings;
 
 $('favoriteForm').onsubmit = event => {
     event.preventDefault();
