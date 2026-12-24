@@ -172,6 +172,10 @@ async function load() {
     return {
         events,
         sports: [...new Set(leagues.map(l => l[1]))],
+        sportGroups: leagues.map(([path, sport, league]) => ({
+            sport, level: league.startsWith('NCAA') ? 'College' :
+                path.startsWith('soccer/fifa.') ? 'International' : 'Professional'
+        })),
         updatedAt: new Date().toISOString(),
         possiblyIncomplete: errors.length > 0,
         errors

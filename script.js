@@ -68,7 +68,7 @@ extraStyle.textContent = `
         height: auto !important;
         min-height: 100vh !important;
         overflow-y: auto !important;
-        background: #f8f6f0;
+        background: var(--bg);
     }
 
     main {
@@ -170,8 +170,8 @@ extraStyle.textContent = `
         padding: 30px;
         border: 1px solid #dfdbd3;
         border-radius: 24px;
-        background: #f8f6f0;
-        color: #292824;
+        background: var(--bg);
+        color: var(--page-text);
         box-shadow: 0 20px 80px #0003;
         box-sizing: border-box;
     }
@@ -407,12 +407,37 @@ const palette = {
     mint: ['Mint', '#d4efe8', '#356e61']
 };
 
-function applyTheme() {
-    const [, a, b] =
-        palette[prefs.theme] || palette.lavender;
+function textColor(hex) {
+    const channels = hex.slice(1).match(/../g).map(pair => {
+        const v = parseInt(pair, 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    const luminance = channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+    return luminance > .3 ? '#292824' : luminance > .179 ? '#000000' : '#ffffff';
+}
 
-    document.documentElement.style.setProperty('--accent', a);
-    document.documentElement.style.setProperty('--ink-accent', b);
+function applyTheme() {
+    const preset = palette[prefs.theme] || palette.lavender;
+    const bg = prefs.background || '#f8f6f0';
+    const accent = prefs.accent || preset[1];
+    const style = document.documentElement.style;
+    style.setProperty('--bg', bg);
+    style.setProperty('--page-text', textColor(bg));
+    style.setProperty('--accent', accent);
+    style.setProperty('--accent-text', prefs.accent ? textColor(accent) : preset[2]);
+    style.setProperty('--ink-accent', prefs.background || prefs.accent ? textColor(bg) : preset[2]);
+    style.setProperty('--muted', prefs.background ? textColor(bg) : '#716d66');
+    $('background').value = bg;
+    $('accent').value = accent;
+}
+
+for (const key of ['background', 'accent']) {
+    $(key).oninput = () => {
+        prefs[key] = $(key).value;
+        applyTheme();
+        storePreferences();
+        if (key === 'accent') themeSettings();
+    };
 }
 
 function themeSettings() {
@@ -428,11 +453,12 @@ function themeSettings() {
 
         b.setAttribute(
             'aria-pressed',
-            String(prefs.theme === key)
+            String(!prefs.accent && prefs.theme === key)
         );
 
         b.onclick = () => {
             prefs.theme = key;
+            delete prefs.accent;
             applyTheme();
             save();
             themeSettings();
@@ -508,7 +534,7 @@ function filtered() {
             return false;
         }
 
-        if (prefs.disabled.includes(normalize(sport(e)))) {
+        if (!sportEnabled(levelOf(e), sport(e))) {
             return false;
         }
 
@@ -681,8 +707,6 @@ function render() {
 function createExtraSettings() {
     if ($('usaOnlyToggle')) return;
 
-    const panel = $('panel');
-
     const section = el('div', 'extra-setting');
 
     const label = el('label');
@@ -716,33 +740,7 @@ function createExtraSettings() {
 
     $('favoriteForm').after(picker);
 
-    if ($('speed')) {
-        const speed = $('speed');
-        const wrapper = speed.closest('label');
-
-        if (wrapper) {
-            wrapper.style.display = 'none';
-        }
-
-        speed.style.display = 'none';
-
-        if (speed.previousElementSibling && speed.previousElementSibling.tagName === 'LABEL') {
-            speed.previousElementSibling.style.display = 'none';
-        }
-    }
-
     $('team').addEventListener('input', renderTeamPicker);
-
-    const reset = el('button', 'chip', 'Restore DC & USA favorites');
-    reset.type = 'button';
-
-    reset.onclick = () => {
-        prefs.favorites = [...DEFAULT_FAVORITES];
-        save();
-        settings();
-    };
-
-    $('favorites').after(reset);
 }
 
 function renderTeamPicker() {
@@ -805,42 +803,57 @@ function renderTeamPicker() {
     }
 }
 
+function levelOf(e) {
+    if (isInternational(e)) return 'International';
+    return /^NCAA/i.test(name(e.league)) ? 'College' : 'Professional';
+}
+
+function sportKey(level, label) {
+    return level + ':' + normalize(label);
+}
+
+function sportEnabled(level, label) {
+    const key = sportKey(level, label);
+    if (prefs.sportChoices && key in prefs.sportChoices) return prefs.sportChoices[key];
+    return !prefs.disabled.includes(normalize(label));
+}
+
+function sportSettings() {
+    const groups = data.sportGroups || data.events.map(e => ({
+        level: levelOf(e), sport: sport(e)
+    }));
+    $('sports').textContent = '';
+    for (const level of ['Professional', 'College', 'International']) {
+        const labels = [...new Set(groups.filter(g => g.level === level).map(g => g.sport))].sort();
+        if (!labels.length) continue;
+        const group = el('fieldset', 'sport-group');
+        group.append(el('legend', '', level));
+        const choices = el('div', 'choices');
+        for (const label of labels) {
+            const row = el('label');
+            const box = el('input');
+            box.type = 'checkbox';
+            box.checked = sportEnabled(level, label);
+            box.onchange = () => {
+                if (!prefs.sportChoices) prefs.sportChoices = {};
+                prefs.sportChoices[sportKey(level, label)] = box.checked;
+                save();
+            };
+            row.append(box, document.createTextNode(label));
+            choices.append(row);
+        }
+        group.append(choices);
+        $('sports').append(group);
+    }
+}
+
 function settings() {
     createExtraSettings();
     themeSettings();
 
     $('usaOnlyToggle').checked = prefs.usaOnly;
 
-    const sports = [...new Set([
-        ...(data.sports || []).map(name),
-        ...data.events.map(sport)
-    ].filter(Boolean))].sort();
-
-    $('sports').textContent = '';
-
-    for (const s of sports) {
-        const l = el('label');
-        const c = document.createElement('input');
-
-        c.type = 'checkbox';
-        c.checked = !prefs.disabled.includes(normalize(s));
-
-        c.onchange = () => {
-            prefs.disabled = prefs.disabled.filter(
-                x => x !== normalize(s)
-            );
-
-            if (!c.checked) {
-                prefs.disabled.push(normalize(s));
-            }
-
-            save();
-        };
-
-        l.append(c, document.createTextNode(s));
-
-        $('sports').append(l);
-    }
+    sportSettings();
 
     $('favorites').textContent = '';
 
@@ -919,7 +932,7 @@ function renderScore(e, details, error) {
 
     const top = el('div', 'score-top');
 
-    const close = el('button', 'score-close', '×');
+    const close = el('button', 'score-close');
 
     close.type = 'button';
     close.setAttribute('aria-label', 'Close scoreboard');
@@ -970,7 +983,7 @@ function renderScore(e, details, error) {
               'Scheduled'
     );
 
-    if (state === 'in') {
+    if (state === 'in' && !prefs.accent) {
         status.style.color = '#b83e3e';
     }
 
@@ -1170,9 +1183,10 @@ async function refresh() {
 $('settings').onclick = () => {
     settings();
     $('panel').showModal();
+    $('panel').scrollTop = 0;
 };
 
-$('close').onclick = () => {
+$('doneBottom').onclick = $('close').onclick = () => {
     $('panel').close();
 };
 
