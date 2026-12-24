@@ -99,3 +99,39 @@ body.dim #scoreDialog { filter:brightness(.6); }
 .card-score:empty { display:none; }
 
 .extra-setting label + label { margin-top: 12px; }
+
+/* One touch scroller inside the modal, with controls outside its scroll area. */
+html.settings-open, html.settings-open body { overflow: hidden !important; }
+#panel[open] {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    height: 90vh;
+    padding: 0;
+    overflow: hidden;
+}
+#panel .dialoghead {
+    flex: none;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
+}
+.panel-actions { display: flex; align-items: center; }
+.panel-actions button { margin-left: 6px; min-width: 46px; min-height: 46px; }
+#panel .panel-actions button { color: var(--accent-text); }
+#settingsBody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 20px 24px;
+}
+.picker-pages { display: flex; align-items: center; justify-content: space-between; }
+#teamPicker .picker-pages button { width: auto; min-height: 44px; }
+.picker-pages button:disabled { opacity: .45; }
+@media(max-width:400px) {
+    #panel .dialoghead { padding: 8px; }
+    #settingsBody { padding: 0 12px 18px; }
+}

@@ -158,8 +158,6 @@ extraStyle.textContent = `
     }
 
     #teamPicker {
-        max-height: 240px;
-        overflow-y: auto;
         margin-top: 10px;
     }
 
@@ -931,11 +929,12 @@ function validFavorite(names) {
     return names.find(n => normalize(n) === query);
 }
 
+let pickerPage = 0;
+let pickerFilter = '';
 function renderTeamPicker() {
     const picker = $('teamPicker');
     if (!picker) return;
     picker.textContent = '';
-    picker.scrollTop = 0;
     const query = normalize($('team').value);
     const names = availableNames();
     $('addFavorite').disabled = !validFavorite(names);
@@ -945,32 +944,39 @@ function renderTeamPicker() {
         picker.append(el('small', '', loadingDirectory ? 'Loading directory…' : 'No matches. Check the spelling or choose another competition.'));
         return;
     }
-    // Limit DOM size on the photo frame. Search always covers the full directory.
-    let index = 0;
-    function more() {
-        for (const t of matches.slice(index, index + 50)) {
-            const active = selected.has(normalize(t));
-            const button = el('button', 'team-choice' + (active ? ' selected' : ''));
-            button.type = 'button';
-            button.setAttribute('aria-pressed', String(active));
-            button.append(el('span', '', t), el('span', '', active ? '★' : '☆'));
-            button.onclick = () => {
-                if (active) prefs.favorites = prefs.favorites.filter(f => normalize(f) !== normalize(t));
-                else prefs.favorites.push(t);
-                save();
-                settings();
-            };
-            picker.append(button);
-        }
-        index += 50;
-        if (index < matches.length) {
-            const next = el('button', 'chip', 'Show more');
-            next.type = 'button';
-            next.onclick = () => { next.remove(); more(); };
-            picker.append(next);
-        }
+    // Keep swipes on the settings scroller, including over the search results.
+    const filter = $('directory').value + ':' + query;
+    if (pickerFilter !== filter) pickerPage = 0;
+    pickerFilter = filter;
+    const size = 5;
+    const pages = Math.ceil(matches.length / size);
+    pickerPage = Math.min(pickerPage, pages - 1);
+    const index = pickerPage * size;
+    for (const t of matches.slice(index, index + size)) {
+        const active = selected.has(normalize(t));
+        const button = el('button', 'team-choice' + (active ? ' selected' : ''));
+        button.type = 'button';
+        button.setAttribute('aria-pressed', String(active));
+        button.append(el('span', '', t), el('span', '', active ? '★' : '☆'));
+        button.onclick = () => {
+            if (active) prefs.favorites = prefs.favorites.filter(f => normalize(f) !== normalize(t));
+            else prefs.favorites.push(t);
+            save();
+            settings();
+        };
+        picker.append(button);
     }
-    more();
+    if (pages > 1) {
+        const nav = el('div', 'picker-pages');
+        const prev = el('button', 'chip', 'Previous');
+        const next = el('button', 'chip', 'Next');
+        prev.disabled = pickerPage === 0;
+        next.disabled = pickerPage === pages - 1;
+        prev.onclick = () => { pickerPage--; renderTeamPicker(); };
+        next.onclick = () => { pickerPage++; renderTeamPicker(); };
+        nav.append(prev, el('span', '', (pickerPage + 1) + ' / ' + pages), next);
+        picker.append(nav);
+    }
 }
 
 function levelOf(e) {
@@ -1377,8 +1383,20 @@ $('settings').onclick = () => {
     settings();
     loadDirectory();
     $('panel').showModal();
-    $('panel').scrollTop = 0;
+    document.documentElement.classList.add('settings-open');
+    $('settingsBody').scrollTop = 0;
 };
+
+$('panel').addEventListener('close', () => {
+    document.documentElement.classList.remove('settings-open');
+});
+
+function scrollSettings(direction) {
+    const body = $('settingsBody');
+    body.scrollTop += direction * Math.max(100, body.clientHeight - 60);
+}
+$('settingsUp').onclick = () => scrollSettings(-1);
+$('settingsDown').onclick = () => scrollSettings(1);
 
 $('doneBottom').onclick = $('close').onclick = () => {
     $('panel').close();
