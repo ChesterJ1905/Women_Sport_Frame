@@ -53,7 +53,7 @@ let data = read(KEY + '-cache', {
 let busy = false;
 let activeGame = null;
 let scoreTimer = null;
-let scoreBusy = false;
+
 let scoreSession = 0;
 
 // ADDITIONAL STYLING
@@ -320,12 +320,12 @@ const normalize = s =>
 
 const date = e => new Date(e.event_date);
 
+const calendarDay = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
 function day(d) {
-    const parts = new Intl.DateTimeFormat('en-US', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-    }).formatToParts(d);
+    const parts = calendarDay.formatToParts(d);
 
     const get = type =>
         parts.find(p => p.type === type).value;
@@ -499,16 +499,15 @@ function filtered() {
             return false;
         }
 
-        if (prefs.favoritesOnly && !favorite(e)) return false;
+        const isFavorite = (prefs.favoritesOnly || prefs.alwaysFavorites) && favorite(e);
+        if (prefs.favoritesOnly && !isFavorite) return false;
 
-        if (!sportEnabled(levelOf(e), competitionFilter(e))) {
+        if (!(prefs.alwaysFavorites && isFavorite) && !sportEnabled(levelOf(e), competitionFilter(e))) {
             return false;
         }
 
-        if (e.state === 'post' || /cancelled|canceled|completed|^final|postponed/i
-                .test(String(e.status || ''))) {
-            return false;
-        }
+        if (/cancelled|canceled|postponed/i.test(e.status || '')) return false;
+        if (completed(e) && (!prefs.showFinals || day(date(e)) !== today)) return false;
 
         if (
             prefs.usaOnly &&
@@ -527,6 +526,222 @@ function filtered() {
     );
 }
 
+const options = {
+    textSize: 'medium', logoSize: 'medium', showFinals: false,
+    night: false, nightStart: '22:00', nightEnd: '07:00'
+};
+
+function dimAt(now) {
+    const time = now.toTimeString().slice(0, 5);
+    const start = prefs.nightStart || options.nightStart;
+    const end = prefs.nightEnd || options.nightEnd;
+    const active = start < end ? time >= start && time < end : start !== end && (time >= start || time < end);
+    document.body.classList.toggle('dim', !!prefs.night && active);
+}
+
+function displaySettings() {
+    for (const [key, fallback] of Object.entries(options)) {
+        if (typeof fallback === 'boolean') $(key).checked = !!prefs[key];
+        else $(key).value = prefs[key] || fallback;
+    }
+    $('nightTimes').hidden = !prefs.night;
+    $('games').style.fontSize = ({ small: '14px', large: '19px' })[prefs.textSize] || '16px';
+    $('games').style.setProperty('--mark', ({ small: '32px', large: '54px' })[prefs.logoSize] || '40px');
+    dimAt(new Date());
+}
+
+for (const key of Object.keys(options)) {
+    $(key).onchange = () => {
+        const input = $(key);
+        prefs[key] = input.type === 'checkbox' ? input.checked : input.value || options[key];
+        displaySettings();
+        save();
+    };
+}
+
+function selectSports(enabled) {
+    prefs.sportChoices = {};
+    for (const box of $('sports').querySelectorAll('input')) {
+        box.checked = enabled;
+        prefs.sportChoices[box.dataset.choice] = enabled;
+    }
+    save();
+}
+$('allSports').onclick = () => selectSports(true);
+$('noSports').onclick = () => selectSports(false);
+
+$('exportPrefs').onclick = () => {
+    const file = new Blob([JSON.stringify({ frameVersion: 1, prefs }, null, 2)], { type: 'application/json' });
+    const link = el('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'sports-frame-settings.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
+
+function parsePreferences(text) {
+    const { frameVersion, prefs: source } = JSON.parse(text);
+    const names = list => Array.isArray(list) && list.every(x => typeof x === 'string' && x.length <= 250);
+    if (frameVersion !== 1 || !source || !names(source.favorites) || !names(source.disabled)) throw Error();
+    const result = { favorites: source.favorites, disabled: source.disabled, favoritesInitializedV2: true };
+    for (const key of ['usaOnly', 'favoritesOnly', 'alwaysFavorites', 'showFinals', 'night']) {
+        if (key in source && typeof source[key] !== 'boolean') throw Error();
+        result[key] = !!source[key];
+    }
+    if (source.sportChoices) {
+        result.sportChoices = {};
+        for (const [key, value] of Object.entries(source.sportChoices)) {
+            if (!/^(Professional|International|College):/.test(key) || typeof value !== 'boolean') throw Error();
+            result.sportChoices[key] = value;
+        }
+    }
+    for (const key of ['nightStart', 'nightEnd', 'accent', 'background', 'textSize', 'logoSize']) {
+        if (!(key in source)) continue;
+        const pattern = key.startsWith('night') ? /^([01]\d|2[0-3]):[0-5]\d$/ :
+            key.endsWith('Size') ? /^(small|medium|large)$/ : /^#[a-f0-9]{6}$/i;
+        if (typeof source[key] !== 'string' || !pattern.test(source[key])) throw Error();
+        result[key] = source[key];
+    }
+    result.theme = Object.keys(palette).includes(source.theme) ? source.theme : 'lavender';
+    return result;
+}
+
+$('importPrefs').onclick = () => $('prefsFile').click();
+$('prefsFile').onchange = () => {
+    const file = $('prefsFile').files[0];
+    if (!file) return;
+    $('prefsFile').value = '';
+    const fail = () => { $('prefsNotice').textContent = 'Choose a valid sports frame settings file.'; };
+    if (file.size > 1000000) return fail();
+    const reader = new FileReader();
+    reader.onerror = fail;
+    reader.onload = () => {
+        let imported;
+        try { imported = parsePreferences(reader.result); } catch { return fail(); }
+        prefs = imported;
+        applyTheme();
+        displaySettings();
+        save();
+        settings();
+        $('prefsNotice').textContent = 'Preferences imported.';
+    };
+    reader.readAsText(file);
+};
+
+let nextFavorites = [];
+function countdown(now) {
+    const next = nextFavorites.find(e => e.state !== 'in' && !completed(e) && date(e) > now);
+    if (!next) {
+        $('countdown').textContent = '';
+        return;
+    }
+    const minutes = Math.ceil((date(next) - now) / 60000);
+    const hours = Math.floor(minutes / 60);
+    const time = (hours >= 24 ? Math.floor(hours / 24) + 'd ' : '') +
+        (hours ? hours % 24 + 'h ' : '') + minutes % 60 + 'm';
+    $('countdown').textContent = '★ ' + next.title + ' in ' + time;
+}
+
+function completed(e) {
+    return e.state === 'post' || /completed|^final/i.test(e.status || '');
+}
+
+function cardScore(e) {
+    const final = completed(e);
+    const live = e.state === 'in' || e.status === 'live';
+    if (!final && !live) return '';
+    const score = t => t && t.score != null ? String(t.score) : '';
+    const away = score(e.away_team), home = score(e.home_team);
+    const result = away && home ? away + ' – ' + home : '';
+    const leader = e.leaderboard && e.leaderboard[0];
+    return [final ? 'Final' : 'Live', leader ? leader.name + ' ' + (leader.score || '') : result,
+        live && e.statusDetail && e.statusDetail !== 'Live' ? e.statusDetail : ''].filter(Boolean).join(' · ');
+}
+
+const cardRows = new Map();
+const scoreRequests = new Map();
+const recentScores = new Map();
+let polling = false;
+
+async function request(url, timeout = 20000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        const value = await response.json();
+        if (!response.ok) throw Error(value.error || 'Service unavailable');
+        return value;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function getScore(e) {
+    if (scoreRequests.has(e.id)) return scoreRequests.get(e.id);
+    const parts = String(e.id).split(':');
+    const query = new URLSearchParams({ path: e.path || parts[0], id: e.eventId || parts[1] });
+    if (e.competition || e.leaderboard) {
+        query.set('date', e.scoreDate || date(e).toISOString().slice(0, 10).replace(/-/g, ''));
+    }
+    const task = request('/api/score?' + query).then(value => {
+        if (data.events.some(game => game.id === e.id)) {
+            recentScores.set(e.id, { value, at: Date.now() });
+            const game = data.events.find(game => game.id === e.id);
+            mergeScore(game, value);
+            const row = cardRows.get(e.id);
+            if (row) {
+                if (completed(game) && !prefs.showFinals) render();
+                else {
+                    row.querySelector('.card-score').textContent = cardScore(game);
+                    row.classList.toggle('live-game', game.state === 'in');
+                    row.querySelector('.card-score').classList.toggle('live', game.state === 'in');
+                }
+            }
+        }
+        return value;
+    }).finally(() => scoreRequests.delete(e.id));
+    scoreRequests.set(e.id, task);
+    return task;
+}
+
+function mergeScore(game, value) {
+    if (!value.state || (completed(game) && value.state !== 'post')) return;
+    game.state = value.state;
+    game.status = value.state === 'post' ? 'final' : value.state === 'in' ? 'live' : 'scheduled';
+    game.statusDetail = value.status;
+    if (value.leaderboard) game.leaderboard = value.leaderboard;
+    for (const team of value.teams || []) {
+        const side = game[team.side + '_team'];
+        if (side && team.score != null) side.score = team.score;
+    }
+}
+
+async function pollCards() {
+    if (polling || $('panel').open || document.hidden || !navigator.onLine) return;
+    polling = true;
+    try {
+        const now = Date.now();
+        const due = data.events.filter(e => {
+            const row = cardRows.get(e.id);
+            if (!row || completed(e) || (activeGame && activeGame.id === e.id)) return false;
+            const live = e.state === 'in' || e.status === 'live';
+            const age = now - date(e);
+            if (!live && (age < 0 || age > 6 * 3600000 || e.leaderboard)) return false;
+            const last = recentScores.get(e.id);
+            if (last && now - last.at < (live ? 55000 : 115000)) return false;
+            const rect = row.getBoundingClientRect();
+            return rect.bottom > 0 && rect.top < window.innerHeight;
+        });
+        for (let i = 0; i < due.length; i += 3) {
+            await Promise.all(due.slice(i, i + 3).map(game => getScore(game).catch(() => null)));
+        }
+    } finally {
+        polling = false;
+    }
+}
+
 // SINGLE-PAGE SCHEDULE
 
 function render() {
@@ -538,7 +753,15 @@ function render() {
 
     games.textContent = '';
 
+    cardRows.clear();
     const list = filtered();
+    const now = new Date();
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const todayKey = day(now);
+    const tomorrowKey = day(tomorrow);
+    nextFavorites = list.filter(e => !completed(e) && e.state !== 'in' && !e.leaderboard && favorite(e));
+    countdown(now);
 
     let previousDay = '';
 
@@ -549,6 +772,7 @@ function render() {
         if (key !== previousDay) {
             games.append(
                 el('div', 'day',
+                    (key === todayKey ? 'Today · ' : key === tomorrowKey ? 'Tomorrow · ' : '') +
                     d.toLocaleDateString(undefined, {
                         weekday: 'long',
                         month: 'long',
@@ -597,9 +821,7 @@ function render() {
             )
         );
 
-        if (live) {
-            timeBox.append(el('div', 'live-label', '● LIVE'));
-        }
+
 
         row.append(timeBox);
 
@@ -625,9 +847,10 @@ function render() {
             )
         );
 
+        middle.append(el('div', 'card-score' + (live ? ' live' : ''), cardScore(e)));
         if (e.broadcast) {
             middle.append(
-                el('div', 'game-broadcast', 'Watch: ' + e.broadcast)
+                el('div', 'game-broadcast', 'TV / Stream · ' + e.broadcast.split(', ').join(' · '))
             );
         }
 
@@ -640,6 +863,7 @@ function render() {
             el('div', 'league', name(e.league) || sport(e))
         );
 
+        cardRows.set(e.id, row);
         games.append(row);
     }
 
@@ -674,10 +898,12 @@ function render() {
 function createExtraSettings() {
     if ($('usaOnlyToggle')) return;
 
-    $('favoritesOnly').onchange = () => {
-        prefs.favoritesOnly = $('favoritesOnly').checked;
-        save();
-    };
+    for (const key of ['favoritesOnly', 'alwaysFavorites']) {
+        $(key).onchange = () => {
+            prefs[key] = $(key).checked;
+            save();
+        };
+    }
 
     const section = el('div', 'extra-setting');
 
@@ -723,24 +949,46 @@ let directory = {};
 let lookup = [];
 let loadingDirectory = false;
 
+let directoryChecked = 0;
+function showDirectory(groups) {
+    directory = groups;
+    const selected = $('directory').value;
+    $('directory').options.length = 1;
+    const priority = ['WTA Tennis', 'Women’s Super League', 'Women’s Champions League', 'WNBA', 'NWSL'];
+    for (const key of new Set(priority.concat(Object.keys(directory).sort()))) {
+        if (!directory[key]) continue;
+        const option = el('option', '', key);
+        option.value = key;
+        $('directory').append(option);
+    }
+    $('directory').value = directory[selected] ? selected : '';
+    lookup = [...new Set([].concat(...Object.values(directory)))].sort();
+    renderTeamPicker();
+}
+
 async function loadDirectory() {
-    if (loadingDirectory || lookup.length) return;
+    if (loadingDirectory || (lookup.length && Date.now() < directoryChecked)) return;
     loadingDirectory = true;
     try {
-        const response = await fetch('/catalog.json');
-        if (!response.ok) throw Error('Directory unavailable');
-        const { groups } = await response.json();
-        directory = groups;
-        const priority = ['WTA Tennis', 'Women’s Super League', 'Women’s Champions League', 'WNBA', 'NWSL'];
-        for (const key of new Set(priority.concat(Object.keys(directory).sort()))) {
-            if (!directory[key]) continue;
-            const option = el('option', '', key);
-            option.value = key;
-            $('directory').append(option);
+        const saved = read(KEY + '-directory', {});
+        if (!lookup.length) {
+            if (saved.groups) showDirectory(saved.groups);
+            else {
+                try { showDirectory((await request('/catalog.json')).groups); } catch {}
+            }
         }
-        lookup = [...new Set([].concat(...Object.values(directory)))].sort();
+        directoryChecked = saved.expires || 0;
+        if (navigator.onLine && Date.now() >= directoryChecked) {
+            const { groups } = await request('/api/catalog', 60000);
+            if (!groups || !groups['WTA Tennis']) throw Error();
+            directoryChecked = Date.now() + 7 * 86400000;
+            showDirectory(groups);
+            try {
+                localStorage.setItem(KEY + '-directory', JSON.stringify({ groups, expires: directoryChecked }));
+            } catch {}
+        }
     } catch {
-        // Upcoming participants and manual entries still work offline.
+        directoryChecked = Date.now() + 3600000;
     } finally {
         loadingDirectory = false;
         renderTeamPicker();
@@ -750,7 +998,13 @@ async function loadDirectory() {
 function availableNames() {
     const group = directory[$('directory').value];
     if (group) return group;
-    return [...new Set([].concat(...data.events.map(teams), DEFAULT_FAVORITES, lookup))];
+    return [...new Set([].concat(...data.events.map(teams), 'Team USA', lookup))];
+}
+
+function validFavorite(names) {
+    const query = normalize($('team').value);
+    if (!query || prefs.favorites.some(f => normalize(f) === query)) return null;
+    return names.find(n => normalize(n) === query);
 }
 
 function renderTeamPicker() {
@@ -759,10 +1013,12 @@ function renderTeamPicker() {
     picker.textContent = '';
     picker.scrollTop = 0;
     const query = normalize($('team').value);
-    const matches = availableNames().filter(t => !query || normalize(t).includes(query));
+    const names = availableNames();
+    $('addFavorite').disabled = !validFavorite(names);
+    const matches = names.filter(t => !query || normalize(t).includes(query));
     const selected = new Set(prefs.favorites.map(normalize));
     if (!matches.length) {
-        picker.append(el('small', '', loadingDirectory ? 'Loading directory…' : 'Use Add to save a custom name.'));
+        picker.append(el('small', '', loadingDirectory ? 'Loading directory…' : 'No matches. Check the spelling or choose another competition.'));
         return;
     }
     // Limit DOM size on the photo frame. Search always covers the full directory.
@@ -803,6 +1059,8 @@ function sportKey(level, label) {
 }
 
 const soccerFilters = {
+    'soccer/usa.nwsl': 'NWSL',
+    'soccer/usa.nwsl.cup': 'NWSL',
     'soccer/eng.w.1': 'Women’s Super League',
     'soccer/uefa.wchampions': 'UEFA Women’s Champions League',
     'soccer/uefa.wchampions_qual': 'UEFA Women’s Champions League'
@@ -841,6 +1099,7 @@ function sportSettings() {
             const row = el('label');
             const box = el('input');
             box.type = 'checkbox';
+            box.dataset.choice = sportKey(level, label);
             box.checked = sportEnabled(level, label);
             box.onchange = () => {
                 if (!prefs.sportChoices) prefs.sportChoices = {};
@@ -858,6 +1117,7 @@ function sportSettings() {
 function settings() {
     createExtraSettings();
     $('favoritesOnly').checked = !!prefs.favoritesOnly;
+    $('alwaysFavorites').checked = !!prefs.alwaysFavorites;
 
     $('usaOnlyToggle').checked = prefs.usaOnly;
 
@@ -1059,21 +1319,8 @@ async function updateScore() {
     if (!path || !id) return;
 
     let live = e.state === 'in' || e.status === 'live';
-
     try {
-        const query = new URLSearchParams({ path, id });
-        if (e.competition || e.leaderboard) {
-            query.set('date', e.scoreDate || date(e).toISOString().slice(0, 10).replace(/-/g, ''));
-        }
-
-        const r = await fetch('/api/score?' + query);
-
-        const v = await r.json();
-
-        if (!r.ok) {
-            throw Error(v.error || 'Score unavailable');
-        }
-
+        const v = await getScore(e);
         if (session !== scoreSession || !scoreDialog.open) {
             return;
         }
@@ -1090,8 +1337,9 @@ async function updateScore() {
         renderScore(e, null, error.message);
     }
 
-    if (live && session === scoreSession && scoreDialog.open) {
-        scoreTimer = setTimeout(updateScore, 30000);
+    if ((live || !completed(e)) && session === scoreSession && scoreDialog.open) {
+        const delay = live ? 30000 : Math.max(30000, date(e) - Date.now());
+        scoreTimer = setTimeout(updateScore, Math.min(delay, REFRESH));
     }
 }
 
@@ -1127,65 +1375,77 @@ scoreDialog.addEventListener('click', event => {
 
 // FETCH SCHEDULE
 
+let retryTimer;
+let lastRefresh = 0;
+let retryDelay = 30000;
+
+function offlineNotice() {
+    $('notice').textContent = data.updatedAt ?
+        'Offline · Showing the last saved schedule. Scores may be out of date.' :
+        'Offline · Waiting for a connection.';
+}
+
 async function refresh() {
     if (busy) return;
-
+    clearTimeout(retryTimer);
+    if (!navigator.onLine) {
+        offlineNotice();
+        render();
+        return;
+    }
     busy = true;
-
     try {
-        const r = await fetch('/api/schedule');
-        const raw = await r.text();
-
-        let v;
-
-        try {
-            v = JSON.parse(raw);
-        } catch {
-            throw Error(
-                `Schedule endpoint returned HTTP ${r.status}, not JSON`
-            );
+        const v = await request('/api/schedule?day=' + day(new Date()), 65000);
+        if (!Array.isArray(v.events)) throw Error('Schedule unavailable');
+        const ids = new Set(v.events.map(e => e.id));
+        for (const [id, score] of recentScores) {
+            if (!ids.has(id) || score.at < Date.parse(v.updatedAt)) recentScores.delete(id);
         }
-
-        if (!r.ok || !Array.isArray(v.events)) {
-            throw Error(v.error || 'Schedule unavailable');
+        for (const game of v.events) {
+            const last = recentScores.get(game.id);
+            if (last) mergeScore(game, last.value);
         }
-
         data = v;
-
-        try {
-            localStorage.setItem(
-                KEY + '-cache',
-                JSON.stringify(v)
-            );
-        } catch {}
-
+        lastRefresh = Date.now();
+        retryDelay = 30000;
+        for (const [url, expires] of failedLogos) {
+            if (expires < lastRefresh) failedLogos.delete(url);
+        }
+        try { localStorage.setItem(KEY + '-cache', JSON.stringify(v)); } catch {}
         $('notice').textContent = v.stale
             ? 'Showing saved schedule.'
             : v.possiblyIncomplete
                 ? 'Unavailable leagues: ' + (v.errors || []).map(message => message.split(':')[0]).join(', ')
                 : '';
-
         render();
-
-        if ($('panel').open) {
-            settings();
-        }
-
+        if ($('panel').open) sportSettings();
+        pollCards();
     } catch (error) {
-        $('notice').textContent =
-            'Could not update: ' + error.message +
-            (data.updatedAt ? ' — showing saved schedule.' : '');
-
+        $('notice').textContent = 'Could not update. Retrying automatically.' +
+            (data.updatedAt ? ' Showing the last saved schedule.' : '');
         render();
-
-        const retry = el('button', '', 'Retry');
+        const retry = el('button', '', 'Retry now');
         retry.onclick = refresh;
         $('notice').append(' ', retry);
-
+        retryTimer = setTimeout(refresh, retryDelay);
+        retryDelay = Math.min(300000, retryDelay * 2);
     } finally {
         busy = false;
     }
 }
+
+window.addEventListener('offline', offlineNotice);
+window.addEventListener('online', () => {
+    failedLogos.clear();
+    refresh();
+    if ($('panel').open) loadDirectory();
+});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    tick();
+    if (Date.now() - lastRefresh >= REFRESH) refresh();
+    else pollCards();
+});
 
 // SETTINGS BUTTONS
 
@@ -1198,23 +1458,15 @@ $('settings').onclick = () => {
 
 $('doneBottom').onclick = $('close').onclick = () => {
     $('panel').close();
+    pollCards();
 };
 
 $('favoriteForm').onsubmit = event => {
     event.preventDefault();
 
-    const input = $('team').value.trim();
-    const t = availableNames().find(n => normalize(n) === normalize(input)) || input;
-
-    if (
-        t &&
-        !prefs.favorites.some(
-            f => normalize(f) === normalize(t)
-        )
-    ) {
-        prefs.favorites.push(t);
-    }
-
+    const t = validFavorite(availableNames());
+    if (!t) return;
+    prefs.favorites.push(t);
     $('team').value = '';
 
     save();
@@ -1223,8 +1475,18 @@ $('favoriteForm').onsubmit = event => {
 
 // CLOCK
 
+let lastDay;
 function tick() {
     const d = new Date();
+    const key = day(d);
+    if (lastDay && lastDay !== key) {
+        render();
+        refresh();
+        if (lookup.length) loadDirectory();
+    }
+    lastDay = key;
+    countdown(d);
+    dimAt(d);
 
     $('clock').textContent =
         d.toLocaleTimeString(undefined, {
@@ -1243,10 +1505,13 @@ function tick() {
 // START APPLICATION
 
 applyTheme();
+displaySettings();
 tick();
 render();
 
 refresh();
 
-setInterval(tick, 1000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+setInterval(tick, 10000);
+setInterval(pollCards, 30000);
 setInterval(refresh, REFRESH);

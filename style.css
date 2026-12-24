@@ -71,3 +71,33 @@ body .game.favorite, .game .league, .team-mark, .choices label, .chip,
 
 #directory { width: 100%; margin-bottom: 10px; background: var(--panel); color: #292824; }
 #teamPicker button { width: 100%; text-align: left; }
+
+#addFavorite:disabled { opacity: .5; cursor: default; }
+
+#countdown { max-width: 60%; text-align: right; font-size: 15px; font-weight: 600; }
+#dimmer { display:none; position:fixed; inset:0; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.55); z-index:100; pointer-events:none; }
+body.dim #dimmer { display:block; }
+body.dim #scoreDialog { filter:brightness(.6); }
+#panel button:not(.chip):not(.team-choice):not(#close):not(#doneBottom), #panel select, #notice button { color:#292824; }
+.frame-options > label { display:block; margin:14px 0; }
+.frame-options select { margin-left:10px; }
+#nightTimes label { display:inline-block; margin:4px 12px 4px 0; }
+#prefsNotice { margin-top:8px; }
+#games .game-broadcast { opacity:1; font-size:.84em; margin-top:5px; }
+#games .meta { color:inherit; opacity:.78; font-size:.85em; }
+#games .match { font-size:1.36em; }
+#games .time { font-size:1.16em; }
+#games .league { font-size:.88em; }
+#games .day { font-size:.84em; }
+#games .team-mark { width:var(--mark,40px); height:var(--mark,40px); }
+.card-score { font-weight:750; margin-top:5px; font-variant-numeric:tabular-nums; }
+.card-score.live { color:#982727; background:#fce5e5; display:inline-block; padding:3px 7px; border-radius:7px; }
+@media(max-width:600px) {
+    #games .team-mark { width:calc(var(--mark,40px) * .7); height:calc(var(--mark,40px) * .7); }
+    #games .match { font-size:1em; }
+    #games .time { font-size:.9em; }
+    .sectionhead { flex-wrap:wrap; }
+    #countdown { max-width:100%; }
+}
+
+.card-score:empty { display:none; }

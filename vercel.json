@@ -3,6 +3,7 @@
   "buildCommand": null,
   "outputDirectory": ".",
   "functions": {
+    "api/catalog.js": { "maxDuration": 60 },
     "api/schedule.js": {
       "maxDuration": 60
     }

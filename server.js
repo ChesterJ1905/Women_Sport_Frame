@@ -1,15 +1,17 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import schedule from './api/schedule.js';
+import catalog from './api/catalog.js';
 import score from './api/score.js';
 
 const files = new Map([
+    ['/sw.js', 'text/javascript'],
     ['/catalog.json', 'application/json'],
     ['/index.html', 'text/html'],
     ['/style.css', 'text/css'],
     ['/script.js', 'text/javascript']
 ]);
-const routes = new Map([['/api/schedule', schedule], ['/api/score', score]]);
+const routes = new Map([['/api/catalog', catalog], ['/api/schedule', schedule], ['/api/score', score]]);
 
 const server = createServer(async (req, res) => {
     try {

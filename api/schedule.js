@@ -200,7 +200,7 @@ export default async function handler(req, res) {
     }
 
     try {
-        if (!cached || Date.now() >= expires) {
+        if (!cached || day(0) !== dateKey(cached.updatedAt) || Date.now() >= expires) {
             if (!pending) {
                 pending = load()
                     .then(v => {
