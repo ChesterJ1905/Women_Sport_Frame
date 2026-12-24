@@ -1,19 +1,10 @@
 import { team } from '../team.js';
 
+import { leagues, superLeague } from '../leagues.js';
+import { fixtures } from '../super-league.js';
+
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const TTL = 30 * 60 * 1000;
-
-const leagues = [
-    ['basketball/wnba', 'Basketball', 'WNBA'],
-    ['basketball/womens-college-basketball', 'Basketball', 'NCAA Women’s Basketball'],
-    ['soccer/usa.nwsl', 'Soccer', 'NWSL'],
-    ['soccer/usa.usl.w', 'Soccer', 'USL Super League'],
-    ['soccer/eng.w.1', 'Soccer', 'Women’s Super League'],
-    ['soccer/uefa.wchampions', 'Soccer', 'Women’s Champions League'],
-    ['soccer/fifa.friendly.w', 'Soccer', 'International Friendlies'],
-    ['soccer/fifa.wwc', 'Soccer', 'Women’s World Cup'],
-    ['hockey/pwhl', 'Hockey', 'PWHL']
-];
 
 let cached;
 let expires = 0;
@@ -38,6 +29,7 @@ function day(offset) {
 }
 
 async function league([path, sport, league]) {
+    if (path === superLeague) return fixtures(day(0), day(6), dateKey, league);
     const months = [...new Set([
         day(0).slice(0, 6),
         day(6).slice(0, 6)
@@ -45,9 +37,9 @@ async function league([path, sport, league]) {
 
     const events = [];
 
-    for (const month of months) {
+    async function scoreboard(period) {
         const url =
-            `${BASE}/${path}/scoreboard?dates=${month}&limit=1000` +
+            `${BASE}/${path}/scoreboard?dates=${period}&limit=1000` +
             (path === 'basketball/womens-college-basketball'
                 ? '&groups=50'
                 : '');
@@ -70,7 +62,20 @@ async function league([path, sport, league]) {
             throw Error('Unexpected ESPN response');
         }
 
-        events.push(...data.events);
+        return data.events;
+    }
+
+    for (const month of months) {
+        const batch = await scoreboard(month);
+        if (batch.length < 1000) {
+            events.push(...batch);
+            continue;
+        }
+        // ESPN caps monthly results. Only split capped months into daily queries.
+        const days = Array.from({ length: 7 }, (_, i) => day(i))
+            .filter(key => key.startsWith(month));
+        const daily = await Promise.all(days.map(scoreboard));
+        events.push(...daily.flat());
     }
 
     const start = day(0);

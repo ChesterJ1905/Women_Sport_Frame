@@ -1,3 +1,5 @@
+import { college } from './leagues.js';
+
 // ESPN uses different filename conventions across sports.
 function espnLogo(path, id, abbreviation) {
     const base = 'https://a.espncdn.com/i/teamlogos/';
@@ -7,7 +9,7 @@ function espnLogo(path, id, abbreviation) {
     if (path.startsWith('soccer/fifa.') && /^[a-z]{3}$/.test(code))
         return base + 'countries/500/' + code + '.png';
     if (!/^[1-9]\d*$/.test(id)) return;
-    const folder = path === 'basketball/womens-college-basketball' ? 'ncaa'
+    const folder = college.some(([slug]) => slug === path) ? 'ncaa'
         : path === 'hockey/pwhl' ? 'pwhl'
         : path.startsWith('soccer/') ? 'soccer' : null;
     if (folder) return base + folder + '/500/' + id + '.png';

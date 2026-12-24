@@ -1,18 +1,11 @@
 import { team } from '../team.js';
 
+import { leagues, superLeague } from '../leagues.js';
+import { superScore } from '../super-league.js';
+
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 
-const allowed = new Set([
-    'basketball/wnba',
-    'basketball/womens-college-basketball',
-    'soccer/usa.nwsl',
-    'soccer/usa.usl.w',
-    'soccer/eng.w.1',
-    'soccer/uefa.wchampions',
-    'soccer/fifa.friendly.w',
-    'soccer/fifa.wwc',
-    'hockey/pwhl'
-]);
+const allowed = new Set(leagues.map(([path]) => path));
 
 export default async function handler(req, res) {
     const path = String(req.query.path || '');
@@ -24,13 +17,19 @@ export default async function handler(req, res) {
         });
     }
 
-    if (!allowed.has(path) || !/^\d+$/.test(id)) {
+    const validId = path === superLeague ? /^[a-zA-Z0-9]{1,32}$/ : /^\d+$/;
+    if (!allowed.has(path) || !validId.test(id)) {
         return res.status(400).json({
             error: 'Invalid game'
         });
     }
 
     try {
+        if (path === superLeague) {
+            const score = await superScore(id);
+            res.setHeader('Cache-Control', 'public, max-age=20');
+            return res.status(200).json(score);
+        }
         const response = await fetch(
             `${BASE}/${path}/summary?event=${id}`,
             {
