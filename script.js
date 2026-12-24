@@ -17,7 +17,7 @@ const DEFAULT_FAVORITES = [
 
 function read(key, fallback) {
     try {
-        return JSON.parse(localStorage.getItem(key)) ?? fallback;
+        return JSON.parse(localStorage.getItem(key)) || fallback;
     } catch {
         return fallback;
     }
@@ -163,7 +163,8 @@ extraStyle.textContent = `
 
     #scoreDialog {
         position: fixed;
-        width: min(700px, 90vw);
+        width: 90vw;
+        max-width: 700px;
         max-height: 85vh;
         overflow-y: auto;
         padding: 30px;
@@ -219,11 +220,10 @@ extraStyle.textContent = `
         min-width: 0;
     }
 
-    .score-team img {
+    .score-team .team-mark {
         width: 100px;
         height: 100px;
-        object-fit: contain;
-        display: block;
+        font-size: 20px;
         margin: 0 auto 16px;
     }
 
@@ -269,9 +269,10 @@ extraStyle.textContent = `
             padding: 18px;
         }
 
-        .score-team img {
+        .score-team .team-mark {
             width: 65px;
             height: 65px;
+            font-size: 14px;
         }
 
         .score-number {
@@ -304,7 +305,7 @@ function el(tag, cls, txt) {
 const name = x =>
     typeof x === 'string'
         ? x
-        : x?.name || x?.slug || '';
+        : (x && (x.name || x.slug)) || '';
 
 const sport = e => name(e.sport) || 'Other';
 
@@ -341,7 +342,7 @@ function teams(e) {
 function isUSA(e) {
     return [e.home_team, e.away_team].some(t => {
         const n = normalize(name(t));
-        const a = normalize(t?.abbreviation);
+        const a = normalize(t && t.abbreviation);
 
         return a === 'usa' ||
                a === 'us' ||
@@ -357,7 +358,7 @@ function isUSA(e) {
 
 function isInternational(e) {
     return e.international ||
-           e.path?.startsWith('soccer/fifa.') ||
+           (e.path || "").startsWith('soccer/fifa.') ||
            String(e.id).startsWith('soccer/fifa.');
 }
 
@@ -417,7 +418,7 @@ function applyTheme() {
 function themeSettings() {
     if (!$('palette')) return;
 
-    $('palette').replaceChildren();
+    $('palette').textContent = '';
 
     for (const [key, [label, color]] of Object.entries(palette)) {
         const b = el('button', 'swatch', label);
@@ -443,37 +444,45 @@ function themeSettings() {
 
 // TEAM LOGOS
 
-function logoValue(t) {
-    return t?.logo_url ||
-           t?.logoUrl ||
-           t?.logo ||
-           t?.image ||
-           t?.logos?.[0]?.href;
+// Let the browser cache ESPN images. Avoid retrying broken URLs on every score tick.
+const failedLogos = new Map();
+
+function logoUrls(t) {
+    if (!t) return [];
+    return [].concat(t.logo_url, t.logoUrl, t.logo, t.image, t.logos || [])
+        .map(value => typeof value === 'string' ? value : value && (value.href || value.url))
+        .filter(url => /^https:\/\//i.test(url));
 }
 
 function addLogo(parent, team) {
-    const raw = logoValue(team);
+    if (!team) return;
+    const initials = name(team).split(/\s+/).map(word => word.charAt(0)).join('');
+    const label = (team.abbreviation || initials || '?').slice(0, 5).toUpperCase();
+    const slot = el('span', 'team-mark', label);
+    slot.title = name(team);
+    parent.append(slot);
 
-    if (!raw) return;
-
-    let url;
-
-    try {
-        url = new URL(raw);
-
-        if (url.protocol !== 'https:') return;
-    } catch {
-        return;
+    const urls = [...new Set(logoUrls(team))];
+    function loadNext() {
+        const url = urls.shift();
+        if (!url) return;
+        if (failedLogos.get(url) > Date.now()) return loadNext();
+        const img = el('img', 'team-logo');
+        img.alt = '';
+        img.onload = () => {
+            if (img.naturalWidth <= 1 || img.naturalHeight <= 1) return img.onerror();
+            failedLogos.delete(url);
+            slot.textContent = '';
+            slot.classList.add('loaded');
+            slot.append(img);
+        };
+        img.onerror = () => {
+            failedLogos.set(url, Date.now() + 300000);
+            loadNext();
+        };
+        img.src = url;
     }
-
-    const img = el('img', 'team-logo');
-
-    img.src = url.href;
-    img.alt = '';
-    img.title = name(team);
-    img.onerror = () => img.remove();
-
-    parent.append(img);
+    loadNext();
 }
 
 function logos(e) {
@@ -534,7 +543,7 @@ function render() {
 
     const previousScroll = window.scrollY;
 
-    games.replaceChildren();
+    games.textContent = '';
 
     const list = filtered();
 
@@ -613,8 +622,8 @@ function render() {
         );
 
         const venue = [
-            e.venue?.name,
-            e.venue?.city
+            e.venue && e.venue.name,
+            e.venue && e.venue.city
         ].filter(Boolean).join(' · ');
 
         middle.append(
@@ -717,7 +726,7 @@ function createExtraSettings() {
 
         speed.style.display = 'none';
 
-        if (speed.previousElementSibling?.tagName === 'LABEL') {
+        if (speed.previousElementSibling && speed.previousElementSibling.tagName === 'LABEL') {
             speed.previousElementSibling.style.display = 'none';
         }
     }
@@ -741,13 +750,13 @@ function renderTeamPicker() {
 
     if (!picker) return;
 
-    picker.replaceChildren();
+    picker.textContent = '';
 
     const query = normalize($('team').value);
 
     const available = [...new Set([
         ...DEFAULT_FAVORITES,
-        ...data.events.flatMap(teams)
+        ...[].concat(...data.events.map(teams))
     ])].sort();
 
     const matches = available.filter(t =>
@@ -807,7 +816,7 @@ function settings() {
         ...data.events.map(sport)
     ].filter(Boolean))].sort();
 
-    $('sports').replaceChildren();
+    $('sports').textContent = '';
 
     for (const s of sports) {
         const l = el('label');
@@ -833,7 +842,7 @@ function settings() {
         $('sports').append(l);
     }
 
-    $('favorites').replaceChildren();
+    $('favorites').textContent = '';
 
     for (const f of prefs.favorites) {
         const b = el('button', 'chip', '★ ' + f + ' ×');
@@ -850,8 +859,9 @@ function settings() {
     }
 
     if ($('teams')) {
-        $('teams').replaceChildren(
-            ...[...new Set(data.events.flatMap(teams))]
+        $('teams').textContent = '';
+        $('teams').append(
+            ...[...new Set([].concat(...data.events.map(teams)))]
                 .sort()
                 .map(t => {
                     const o = el('option');
@@ -905,7 +915,7 @@ function scoreTeam(t, showScore) {
 }
 
 function renderScore(e, details, error) {
-    scoreDialog.replaceChildren();
+    scoreDialog.textContent = '';
 
     const top = el('div', 'score-top');
 
@@ -922,13 +932,22 @@ function renderScore(e, details, error) {
 
     scoreDialog.append(top);
 
-    const state = details?.state || e.state || 'pre';
+    const state = details && details.state || e.state || 'pre';
 
-    const away = details?.teams?.find(t => t.side === 'away') ||
-                 e.away_team;
-
-    const home = details?.teams?.find(t => t.side === 'home') ||
-                 e.home_team;
+    function scoreSide(side, scheduled) {
+        const live = details && details.teams && details.teams.find(t => t.side === side);
+        if (!live) return scheduled;
+        if (!scheduled || (live.id && scheduled.id && String(live.id) !== String(scheduled.id)))
+            return live;
+        return Object.assign({}, scheduled, live, {
+            name: live.name || scheduled.name,
+            abbreviation: live.abbreviation || scheduled.abbreviation,
+            logos: logoUrls(scheduled).concat(logoUrls(live)),
+            logo_url: scheduled.logo_url || live.logo_url
+        });
+    }
+    const away = scoreSide('away', e.away_team);
+    const home = scoreSide('home', e.home_team);
 
     const board = el('div', 'score-board');
 
@@ -945,8 +964,8 @@ function renderScore(e, details, error) {
         'score-status',
         state === 'in'
             ? '● LIVE · ' +
-              (details?.status || e.statusDetail || 'In progress')
-            : details?.status ||
+              (details && details.status || e.statusDetail || 'In progress')
+            : details && details.status ||
               e.statusDetail ||
               'Scheduled'
     );
@@ -971,17 +990,17 @@ function renderScore(e, details, error) {
         }))
     );
 
-    if (e.venue?.name) {
+    if (e.venue && e.venue.name) {
         info.append(el('div', '', e.venue.name));
     }
 
-    const broadcast = details?.broadcast || e.broadcast;
+    const broadcast = details && details.broadcast || e.broadcast;
 
     if (broadcast) {
         info.append(el('div', '', 'Watch on: ' + broadcast));
     }
 
-    if (details?.updatedAt) {
+    if (details && details.updatedAt) {
         info.append(
             el('div', '',
                 'Score updated ' +

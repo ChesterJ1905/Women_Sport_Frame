@@ -1,3 +1,4 @@
+import { team } from '../team.js';
 
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 
@@ -55,15 +56,7 @@ export default async function handler(req, res) {
         const status = game.status?.type || {};
 
         const teams = (game.competitors || []).map(c => ({
-            name: c.team?.displayName ||
-                  c.team?.name ||
-                  'Team',
-
-            logo: c.team?.logo ||
-                  c.team?.logos?.[0]?.href ||
-                  null,
-
-            score: c.score ?? null,
+            ...team(c, path),
             side: c.homeAway,
             winner: c.winner || false
         }));

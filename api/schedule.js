@@ -1,3 +1,4 @@
+import { team } from '../team.js';
 
 const BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const TTL = 30 * 60 * 1000;
@@ -34,18 +35,6 @@ function dateKey(value) {
 
 function day(offset) {
     return dateKey(Date.now() + offset * 86400000);
-}
-
-function team(c) {
-    const t = c?.team;
-
-    return t ? {
-        id: t.id,
-        name: t.displayName || t.name || '',
-        abbreviation: t.abbreviation || '',
-        logo_url: t.logo || t.logos?.[0]?.href || null,
-        score: c.score ?? null
-    } : null;
 }
 
 async function league([path, sport, league]) {
@@ -92,11 +81,11 @@ async function league([path, sport, league]) {
         const state = (c.status || e.status)?.type || {};
 
         const home = team(
-            c.competitors?.find(t => t.homeAway === 'home')
+            c.competitors?.find(t => t.homeAway === 'home'), path
         );
 
         const away = team(
-            c.competitors?.find(t => t.homeAway === 'away')
+            c.competitors?.find(t => t.homeAway === 'away'), path
         );
 
         const broadcasts = [
