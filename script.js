@@ -40,7 +40,7 @@ if (!prefs.favoritesInitializedV2) {
 
     prefs.favoritesInitializedV2 = true;
 
-    localStorage.setItem(KEY, JSON.stringify(prefs));
+    storePreferences();
 }
 
 let data = read(KEY + '-cache', {
@@ -381,8 +381,16 @@ function favorite(e) {
     });
 }
 
+function storePreferences() {
+    try {
+        localStorage.setItem(KEY, JSON.stringify(prefs));
+    } catch {
+        // Keep the frame usable when browser storage is disabled or full.
+    }
+}
+
 function save() {
-    localStorage.setItem(KEY, JSON.stringify(prefs));
+    storePreferences();
     render();
 }
 
@@ -633,7 +641,7 @@ function render() {
         games.append(row);
     }
 
-    if (!list.length) {
+    if (!list.length && (data.updatedAt || !$('notice').textContent)) {
         games.append(
             el('p', '',
                 data.updatedAt
@@ -1113,7 +1121,7 @@ async function refresh() {
         $('notice').textContent = v.stale
             ? 'Showing saved schedule.'
             : v.possiblyIncomplete
-                ? 'Some leagues are temporarily unavailable.'
+                ? 'Unavailable leagues: ' + (v.errors || []).map(message => message.split(':')[0]).join(', ')
                 : '';
 
         render();
@@ -1128,6 +1136,10 @@ async function refresh() {
             (data.updatedAt ? ' — showing saved schedule.' : '');
 
         render();
+
+        const retry = el('button', '', 'Retry');
+        retry.onclick = refresh;
+        $('notice').append(' ', retry);
 
     } finally {
         busy = false;

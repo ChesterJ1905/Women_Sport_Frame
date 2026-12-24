@@ -1,1 +1,1 @@
-{"name":"womens-sports-frame","private":true,"type":"module"}
+{"name":"womens-sports-frame","private":true,"type":"module","scripts":{"start":"node server.js"}}
